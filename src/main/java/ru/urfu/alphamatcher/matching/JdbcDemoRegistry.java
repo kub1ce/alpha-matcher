@@ -349,7 +349,7 @@ final class JdbcDemoRegistry {
         return json.toString();
     }
 
-    private static String partyName(String p, String c) {
+    static String partyName(String p, String c) {
         return "CASE WHEN " + c + ".id IS NULL THEN COALESCE(" + p + ".name,'Не определено')"
                 + " WHEN " + blank(c + ".name") + " THEN REGEXP_REPLACE(CONCAT(COALESCE(" + c
                 + ".last_name,''),' ',COALESCE(" + c + ".first_name,''),' ',COALESCE(" + c
@@ -363,6 +363,6 @@ final class JdbcDemoRegistry {
                 + " ELSE REGEXP_LIKE(" + value + ",'\\\\A" + JAVA_BLANK + "*\\\\z','c') END)";
     }
 
-    private static String javaOrder(String sql) { return "CAST(CONVERT(" + sql + " USING utf16) AS BINARY)"; }
+    static String javaOrder(String sql) { return "CAST(CONVERT(" + sql + " USING utf16) AS BINARY)"; }
     private static int pages(int total, int size) { return (int)Math.max(1, (total + (long)size - 1) / size); }
 }

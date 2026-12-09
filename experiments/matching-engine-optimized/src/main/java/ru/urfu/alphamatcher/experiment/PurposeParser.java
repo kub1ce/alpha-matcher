@@ -27,7 +27,12 @@ public final class PurposeParser {
     }
     /** One observed reference, with bounded punctuation interpretations, not two obligations. */
     public record ContractReference(String surface, List<String> alternatives, boolean quoted,
-                                    List<String> reasons, Completeness completeness) {
+                                    List<String> reasons, Completeness completeness, int start, int end,
+                                    MentionContexts.Context context) {
+        public ContractReference(String surface, List<String> alternatives, boolean quoted,
+                                 List<String> reasons, Completeness completeness) {
+            this(surface, alternatives, quoted, reasons, completeness, -1, -1, MentionContexts.Context.UNKNOWN);
+        }
         public ContractReference(String surface,List<String> alternatives,boolean quoted) {
             this(surface,alternatives.stream().map(PurposeParser::number).toList(),quoted,alternatives.stream().map(x->"Uncertified legacy interpretation").toList(),Completeness.UNKNOWN);
         }
@@ -37,12 +42,20 @@ public final class PurposeParser {
             if(alternatives.isEmpty() || alternatives.size()>8 || reasons.size()!=alternatives.size() || !alternatives.contains(PurposeParser.number(surface))
                     || quoted && alternatives.size()!=1) throw new IllegalArgumentException("Invalid bounded contract reference");
         }
+        ContractReference withContext(MentionContexts.Context value) {
+            return new ContractReference(surface, alternatives, quoted, reasons, completeness, start, end, value);
+        }
     }
 
     public record Features(String normalized,List<String> inns,List<String> invalidInns,List<String> contractNumbers,
                            boolean thirdParty,List<String> issues,List<NameNormalizer.Mention> names,
                            List<String> organizations,List<RoleClaim> roleClaims,List<ContractReference> contractReferences,
-                           Completeness contractAnalysis) {
+                           Completeness contractAnalysis, PaymentDetails paymentDetails) {
+        public Features(String text,List<String> inns,List<String> invalid,List<String> numbers,boolean third,List<String> issues,
+                        List<NameNormalizer.Mention> names,List<String> organizations,List<RoleClaim> claims,
+                        List<ContractReference> refs,Completeness completeness) {
+            this(text,inns,invalid,numbers,third,issues,names,organizations,claims,refs,completeness,PaymentDetails.empty());
+        }
         public Features(String text,List<String> inns,List<String> invalid,List<String> numbers,boolean third,List<String> issues,
                         List<NameNormalizer.Mention> names,List<String> organizations,List<RoleClaim> claims,List<ContractReference> refs) {
             this(text,inns,invalid,numbers,third,issues,names,organizations,claims,refs,Completeness.UNKNOWN);
@@ -102,6 +115,7 @@ public final class PurposeParser {
     public Features parse(String text) {
         if(text!=null && text.length()>MAX_INPUT_LENGTH) return new Features("",List.of(),List.of(),List.of(),false,List.of("SIZE_LIMIT: >262144 UTF-16 units; analysis incomplete"),List.of(),List.of(),List.of(),List.of(),Completeness.INCOMPLETE);
         boolean finished=false; var out=new Evidence(); String normalized=""; var budget=new ParsingBudget(nanos,MAX_MATCHES);
+        PaymentDetails details=PaymentDetails.empty();
         inspectRawInput(text,out);
         try {
             CharSequence analysis=WindowedText.required(text,budget)?WindowedText.normalize(text,budget):normalize(text);
@@ -119,11 +133,12 @@ public final class PurposeParser {
             normalized=analysis.toString(); budget.check();
             // Preserve the existing SAFE eligibility boundary; expand evidence analysis, not financial policy.
             if(text!=null && text.length()>MAX_LENGTH) out.issues.add("SIZE_LIMIT_REVIEW: legacy SAFE eligibility bound 64000; full analysis completed");
+            details=PaymentDetails.extract(text,List.copyOf(out.names.values()),budget);
             finished=true;
         } catch(ParsingBudget.Limit limit) { out.issues.add(limit.getMessage()+": analysis incomplete; SAFE prohibited"); }
         return new Features(normalized,List.copyOf(out.inns),List.copyOf(out.invalid),List.copyOf(out.numbers),out.third,
                 out.issues.stream().distinct().toList(),List.copyOf(out.names.values()),List.copyOf(out.organizations),out.claims,out.references,
-                contractCompleteness(finished,out.issues,out.references,out.numbers));
+                contractCompleteness(finished,out.issues,out.references,out.numbers),details);
     }
 
     public static String normalize(String value) {

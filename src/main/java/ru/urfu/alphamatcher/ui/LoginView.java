@@ -36,7 +36,7 @@ public class LoginView extends Div {
         var roleOne = UiParts.button("role-option selected", "Сотрудник по операциям", () -> select(DemoRole.OPERATIONS));
         var roleTwo = UiParts.button("role-option", "Принимающий решения", () -> select(DemoRole.DECISION_MAKER));
         form.add(UiParts.div("role-switch", roleOne, roleTwo));
-        login.setLabel("Учетная запись (логин):");
+        login.setLabel("Учётная запись (логин):");
         login.setValue(DemoUser.forRole(selected).email());
         login.setPrefixComponent(VaadinIcon.USER.create());
         login.setWidthFull();

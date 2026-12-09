@@ -11,11 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 ENGINE_POM = "experiments/matching-engine-optimized/pom.xml"
 MIGRATIONS = ROOT / "src/main/resources/db/migration"
-SMOKE = ROOT / "qa/theme-parser-20261113/flyway_smoke.py"
+SMOKE = ROOT / "tools/alpha_runtime/flyway_smoke.py"
 
 
 def provision_bulk(sql):
-    for version in range(2, 8):
+    for version in range(2, 10):
         migration, = MIGRATIONS.glob(f"V{version}__*.sql")
         sql("USE alpha_matcher_ui_demo;\n" + migration.read_text(encoding="utf-8"))
     sql("""USE alpha_matcher_ui_demo;
@@ -25,6 +25,7 @@ def provision_bulk(sql):
         GRANT INSERT ON alpha_matcher_ui_demo.bulk_preview_row TO 'ui_demo'@'127.0.0.1';
         GRANT INSERT ON alpha_matcher_ui_demo.bulk_execution TO 'ui_demo'@'127.0.0.1';
         GRANT INSERT ON alpha_matcher_ui_demo.bulk_execution_result TO 'ui_demo'@'127.0.0.1';
+        GRANT INSERT ON alpha_matcher_ui_demo.bulk_manual_execution TO 'ui_demo'@'127.0.0.1';
         GRANT INSERT, DELETE ON alpha_matcher_ui_demo.registry_gram TO 'ui_demo'@'127.0.0.1';
         """)
 
@@ -62,7 +63,7 @@ def exercise(mode, env, sql, job):
     if mode == "app-it":
         env.update(ALPHA_BR_DISPOSABLE="true", M51_QA_DISPOSABLE="true")
         tests = ("JdbcEngineApplicationTest,RawPartySafeIntegrationTest,"
-                 "JdbcRecoveryIntegrationTest,BusinessRequirementsProbeTest")
+                 "JdbcRecoveryIntegrationTest,BusinessRequirementsProbeTest,I2FinancialParsingIntegrationTest,I3FinancialEvidenceIntegrationTest")
         return run_maven([f"-Dtest={tests}", "test"], env, job)
     provision_bulk(sql)
     if mode == "bulk-it":
@@ -78,6 +79,7 @@ def exercise(mode, env, sql, job):
     sql("USE alpha_matcher_ui_demo;\n" + data_sql())
     return run_maven([
         "-Dspring-boot.run.profiles=jdbc-demo",
+        "-Dspring-boot.run.jvmArguments=-Dalpha.jdbc.lazy-contract-catalog=true",
         "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --server.port=8088 "
         "--alpha.demo.startup-fixture=true",
         "spring-boot:run",
@@ -90,8 +92,8 @@ def main():
     mode = parser.parse_args().mode
     if os.name != "nt":
         parser.error("The owned local MySQL runner requires Windows")
-    sys.path.insert(0, str(ROOT / "qa/final-hardening"))
-    from run_mysql import BIN, owned_phase
+    sys.path.insert(0, str(ROOT / "tools/alpha_runtime"))
+    from owned_mysql import BIN, owned_phase
 
     if not all((BIN / name).is_file() for name in ("mysqld.exe", "mysql.exe", "mysqladmin.exe")):
         parser.error("Install MySQL 8.4.8 for Windows in tools/runtime-dependencies/mysql-8.4.8-winx64")

@@ -33,21 +33,27 @@ public final class MatchingModel {
     }
 
     public record Operation(long id, String purpose, String status, boolean activeStatus,
-                            Long linkedContractId, Map<String, Party> parties) {
+                            Long linkedContractId, Map<String, Party> parties, java.math.BigDecimal amountRub, java.time.LocalDateTime operationAt) {
+        public Operation(long id,String purpose,String status,boolean active,Long linked,Map<String,Party> parties) {this(id,purpose,status,active,linked,parties,null,null);}
         public Operation { parties = Map.copyOf(parties); }
     }
-    public record Candidate(long id, String number, Map<String, Party> parties) {
+    public record Candidate(long id, String number, Map<String, Party> parties, java.time.LocalDate contractDate) {
+        public Candidate(long id,String number,Map<String,Party> parties) {this(id,number,parties,null);}
         public Candidate { parties = Map.copyOf(parties); }
     }
     public record Check(String code, boolean passed, String explanation) { }
     public record Decision(long operationId, Status status, Long proposedContractId,
-                           List<Long> candidateIds, PurposeParser.Features features, List<Check> checks,CandidateSearch.Evidence searchEvidence) {
+                           List<Long> candidateIds, PurposeParser.Features features, List<Check> checks,CandidateSearch.Evidence searchEvidence, List<DiagnosticFinding> diagnostics) {
+        public Decision(long id,Status status,Long proposed,List<Long> ids,PurposeParser.Features f,List<Check> checks,CandidateSearch.Evidence search) {
+            this(id,status,proposed,ids,f,checks,search,List.of());
+        }
         public Decision(long operationId,Status status,Long proposedContractId,List<Long> ids,PurposeParser.Features features,List<Check> checks){
             this(operationId,status,proposedContractId,ids,features,checks,CandidateSearch.unknown(features,List.of(),"Legacy data record").evidence());
         }
         public Decision {
             candidateIds = List.copyOf(candidateIds);
             checks = List.copyOf(checks);
+            diagnostics=List.copyOf(diagnostics);
             if ((status == Status.SAFE) != (proposedContractId != null))
                 throw new IllegalArgumentException("Только SAFE содержит предложенный договор");
         }

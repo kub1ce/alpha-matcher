@@ -146,7 +146,7 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
         }));
         sidebar.add(group("АДМИНИСТРИРОВАНИЕ", new String[][] {
                 {"История запусков", "/section/runs"}, {"Журнал действий", "/section/audit"},
-                {"Проверка парсинга назначений платежа", "/section/parsing"},
+                {"Разбор назначения платежа", "/section/parsing"},
                 {"Профиль сотрудника", "/profile"}
         }));
         String sourceLabel = data.sourceLabel();

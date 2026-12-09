@@ -17,7 +17,7 @@ public class SectionView extends Div implements BeforeEnterObserver {
             Map.entry("contracts", "Договоры"), Map.entry("manual", "Ручной разбор"),
             Map.entry("matching", "Автопривязка"), Map.entry("clients", "Клиенты"),
             Map.entry("runs", "История запусков"), Map.entry("audit", "Журнал действий"),
-            Map.entry("parsing", "Проверка парсинга назначений платежа"));
+            Map.entry("parsing", "Разбор назначения платежа"));
 
     public SectionView() {
         setClassName("placeholder-page app-page");

@@ -34,8 +34,17 @@ public class JdbcDemoDataService extends DemoDataService {
     private byte[] persistedEmployeeSnapshot;
     private volatile boolean commitUncertain;
 
+    @Override public List<Run> recentRuns() {
+        if(!durableLinks)return super.recentRuns();
+        var result=new ArrayList<>(super.recentRuns());
+        try(var c=source.getConnection();var q=c.prepareStatement("SELECT e.job_id,e.created_at,j.selected_count,e.applied FROM bulk_execution e JOIN bulk_preview_job j ON j.id=e.job_id WHERE e.processed>0 ORDER BY e.created_at DESC,e.job_id LIMIT 3");var r=q.executeQuery()) {
+            while(r.next())result.add(new Run(r.getString(1),r.getObject(2,java.time.LocalDateTime.class).toString(),Math.toIntExact(r.getLong(3)),Math.toIntExact(r.getLong(4)),0));
+        } catch(SQLException e) { throw new IllegalStateException("Не удалось прочитать последние пакетные действия.",e); }
+        return result.stream().sorted(java.util.Comparator.comparing(Run::date).reversed().thenComparing(Run::id)).limit(3).toList();
+    }
+
     private static final String RESTART_REQUIRED =
-            "Результат подтверждения неизвестен. Перезапустите тестовую среду и проверьте сохранённую связь и журнал.";
+            "Результат подтверждения неизвестен. Обратитесь к администратору и проверьте сохранённую связь и журнал перед повторным действием.";
 
     @Override public <T> T confirmAtomically(DemoOperationState state, java.util.function.Supplier<T> action) {
         if (confirmation.get() != null) return action.get();
@@ -49,7 +58,7 @@ public class JdbcDemoDataService extends DemoDataService {
                 try (var statement = c.createStatement()) {
                     statement.execute("SET SESSION innodb_lock_wait_timeout=5");
                     if (!Arrays.equals(persistedEmployeeSnapshot, readEmployeeState(c, true)))
-                        throw new IllegalStateException("История изменилась в другом экземпляре приложения. Обновите тестовую среду.");
+                        throw new IllegalStateException("История изменилась в другом экземпляре приложения. Откройте приложение заново.");
                     statement.setFetchSize(Integer.MIN_VALUE); // Stream lock rows instead of buffering IDs in Connector/J.
                     for (String table : List.of("operation", "operation_party", "contract", "contract_party",
                             "client", "operation_status", "operation_party_role", "contract_party_role", "contract_type")) {
@@ -59,7 +68,7 @@ public class JdbcDemoDataService extends DemoDataService {
                     }
                 }
                 if (!catalog().inputs().equals(loadContractInputs(c)))
-                    throw new IllegalStateException("Данные договоров изменились в MySQL. Обновите тестовую среду.");
+                    throw new IllegalStateException("Данные договоров изменились. Откройте приложение заново.");
                 confirmation.set(c);
                 try {
                     return state.atomically(() -> {
@@ -141,7 +150,7 @@ public class JdbcDemoDataService extends DemoDataService {
                     employee = EmployeeSnapshotCodec.decode(payload);
                     requireSameLinks(loadLinks(c, employee), employee.matches());
                 } catch (java.io.IOException | ClassNotFoundException | RuntimeException e) {
-                    throw new SQLException("Не удалось проверить сохранённую историю тестовой среды", e);
+                    throw new SQLException("Не удалось проверить сохранённую историю действий", e);
                 }
             } else {
                 employee = new DemoOperationState.EmployeeSnapshot(loadLinks(c, null), Map.of(), Set.of(), Map.of(),
@@ -304,8 +313,14 @@ public class JdbcDemoDataService extends DemoDataService {
         }
         @Override public synchronized Map<String,String> queueReasons() {
             var result = new HashMap<String,String>();
-            for (var id : queuedIds()) if (isManualQueued(id))
-                result.put(id, Objects.requireNonNullElse(manualReason(id), ""));
+            var ids=queuedIds().stream().filter(id->super.match(id)==null).toList();
+            if(ids.isEmpty())return Map.of();
+            read(c -> {
+                try(var q=JdbcDemoRegistry.prepare(c,"SELECT o.reference FROM operation o JOIN JSON_TABLE(?, '$[*]' COLUMNS(reference VARCHAR(128) PATH '$')) j ON o.reference COLLATE utf8mb4_0900_bin=j.reference COLLATE utf8mb4_0900_bin WHERE o.contract_id IS NULL",List.of(JdbcDemoRegistry.referenceJson(ids)));var r=q.executeQuery()) {
+                    while(r.next()){String id=r.getString(1);result.put(id,Objects.requireNonNullElse(manualReason(id),""));}
+                }
+                return null;
+            });
             return result;
         }
         @Override public synchronized int pendingReviewCount() {
@@ -422,7 +437,7 @@ public class JdbcDemoDataService extends DemoDataService {
                                          Map<String, DemoOperationState.Match> saved) {
         if (!physical.keySet().equals(saved.keySet()) || physical.entrySet().stream().anyMatch(entry ->
                 !entry.getValue().contractId().equals(saved.get(entry.getKey()).contractId())))
-            throw new IllegalStateException("Подтверждённые связи MySQL не соответствуют сохранённой истории сотрудников");
+            throw new IllegalStateException("Подтверждённые привязки не соответствуют сохранённой истории действий. Обратитесь к администратору.");
     }
 
     @FunctionalInterface
@@ -450,7 +465,7 @@ public class JdbcDemoDataService extends DemoDataService {
                 finally { owned.rollback(); }
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("Технический отказ чтения JDBC. Повторите действие после восстановления БД.", e);
+            throw new IllegalStateException("Не удалось прочитать данные. Повторите действие после восстановления доступа к базе данных.", e);
         }
     }
 
@@ -597,13 +612,103 @@ public class JdbcDemoDataService extends DemoDataService {
     }
     @Override public List<Operation> matchingBatch() { return List.of(); }
     @Override public List<Contract> contracts() { return catalog().contracts(); }
-    @Override public Contract contract(String id) { return contracts().stream().filter(c -> c.id().equals(id)).findFirst().orElse(null); }
+    @Override public Contract contract(String id) {
+        Long key=detailId(id,"DB-");if(key==null)return null;
+        return read(c -> loadContractInputs(c,List.of(key)).stream().findFirst().map(this::contractView).orElse(null));
+    }
     @Override public String contractNumber(Contract contract) { return contract.name(); }
     @Override public String contractDescription(Contract contract) { return contract.type(); }
     @Override public Party contractParty(Contract contract, boolean payer, DemoOperationState state) {
-        return catalog().inputs().stream().filter(input -> contractReference(input.id()).equals(contract.id()))
+        Long key=detailId(contract.id(),"DB-");if(key==null)return null;
+        return read(c -> loadContractInputs(c,List.of(key))).stream()
                 .map(input -> input.roles().get(payer ? "PAYER" : "RECIPIENT"))
                 .filter(Objects::nonNull).findFirst().map(this::party).orElse(null);
+    }
+    @Override public int contractCount() { return read(c->Math.toIntExact(JdbcDemoRegistry.number(c,"SELECT COUNT(*) FROM contract",List.of()))); }
+    @Override public Map<String,ContractParties> contractParties(List<Contract> rows,DemoOperationState ignored) {
+        return read(c->{var result=new HashMap<String,ContractParties>();for(var input:loadContractInputs(c,rows.stream().map(Contract::id).map(id->detailId(id,"DB-")).filter(Objects::nonNull).toList()))result.put(contractReference(input.id()),new ContractParties(input.roles().containsKey("PAYER")?party(input.roles().get("PAYER")):null,input.roles().containsKey("RECIPIENT")?party(input.roles().get("RECIPIENT")):null));return Map.copyOf(result);});
+    }
+    @Override public Map<String,Integer> contractLinkedCounts(Set<String> ids,DemoOperationState ignored) {
+        var keys=ids.stream().map(id->detailId(id,"DB-")).filter(Objects::nonNull).toList();if(keys.isEmpty())return Map.of();
+        return read(c->{var result=new HashMap<String,Integer>();try(var q=JdbcDemoRegistry.prepare(c,"SELECT o.contract_id,COUNT(*) FROM operation o JOIN JSON_TABLE(?, '$[*]' COLUMNS(id BIGINT PATH '$')) j ON j.id=o.contract_id GROUP BY o.contract_id",List.of(keys.toString()));var r=q.executeQuery()){while(r.next())result.put(contractReference(r.getLong(1)),Math.toIntExact(r.getLong(2)));}return Map.copyOf(result);});
+    }
+    @Override public List<String> contractTypes() {
+        return read(c->{var rows=new ArrayList<String>();try(var q=c.createStatement();var r=q.executeQuery("SELECT DISTINCT t.name FROM contract c JOIN contract_type t ON t.id=c.contract_type_id")){while(r.next())rows.add(r.getString(1));}return rows.stream().sorted().toList();});
+    }
+    @Override public DemoContractService.Page contractPage(DemoContractService.Query query,int requested,int size,DemoOperationState ignored) {
+        return read(c->{
+            var slice=JdbcContractDirectory.page(c,query,requested,size);var rows=new HashMap<Long,Contract>();
+            for(var input:loadContractInputs(c,slice.ids()))rows.put(input.id(),contractView(input));
+            return new DemoContractService.Page(slice.ids().stream().map(rows::get).toList(),slice.total(),slice.page(),slice.pages());
+        });
+    }
+    @Override public Set<String> beneficiaryContractIds(String clientId) {
+        Long id=detailId(clientId,"DB-CL-");if(id==null)return Set.of();
+        return read(c->Set.copyOf(JdbcDemoRegistry.ids(c,"SELECT p.contract_id FROM contract_party p JOIN contract_party_role r ON r.id=p.role_id WHERE p.client_id=? AND r.code='BENEFICIARY'",List.of(id)).stream().map(this::contractReference).toList()));
+    }
+    private static final String CLIENT_CONTRACTS="""
+            SELECT p.client_id,p.contract_id,0 via,p.contract_id position FROM contract_party p
+              JOIN contract_party_role r ON r.id=p.role_id WHERE r.code IN ('PAYER','RECIPIENT','BENEFICIARY')
+            UNION ALL
+            SELECT p.client_id,o.contract_id,1 via,o.id position FROM operation_party p
+              JOIN operation_party_role r ON r.id=p.role_id JOIN operation o ON o.id=p.operation_id
+              WHERE r.code IN ('PAYER','RECIPIENT') AND o.contract_id IS NOT NULL
+            """;
+    @Override public Map<String,Integer> clientContractCounts(Set<String> clientIds,DemoOperationState ignored) {
+        var keys=clientIds.stream().map(id->detailId(id,"DB-CL-")).filter(Objects::nonNull).toList();
+        if(keys.isEmpty())return Map.of();
+        return read(c->{
+            var counts=new HashMap<String,Integer>();
+            String query="SELECT links.client_id,COUNT(DISTINCT links.contract_id) FROM ("+CLIENT_CONTRACTS+") links JOIN JSON_TABLE(?, '$[*]' COLUMNS(id BIGINT PATH '$')) wanted ON wanted.id=links.client_id GROUP BY links.client_id";
+            try(var q=JdbcDemoRegistry.prepare(c,query,List.of(keys.toString()));var r=q.executeQuery()){while(r.next())counts.put("DB-CL-"+r.getLong(1),Math.toIntExact(r.getLong(2)));}
+            return Map.copyOf(counts);
+        });
+    }
+    @Override public DemoClientService.RelatedContractPage clientContractPage(String clientId,DemoOperationState state,int requested,int size) {
+        if(size<1||size>JdbcDemoOperationLoader.PAGE_SIZE)throw new IllegalArgumentException("Недопустимый размер страницы");
+        Long id=detailId(clientId,"DB-CL-");if(id==null)return new DemoClientService.RelatedContractPage(List.of(),0,0);
+        return read(c->{
+            String scope=" FROM ("+CLIENT_CONTRACTS+") links WHERE client_id=?";
+            int total=Math.toIntExact(JdbcDemoRegistry.number(c,"SELECT COUNT(DISTINCT contract_id)"+scope,List.of(id)));
+            int page=Math.min(Math.max(0,requested),Math.max(0,Math.ceilDiv(total,size)-1));
+            var ids=JdbcDemoRegistry.ids(c,"SELECT contract_id"+scope+" GROUP BY contract_id ORDER BY MIN(via),CASE WHEN MIN(via)=0 THEN contract_id ELSE MIN(position) END,contract_id LIMIT ? OFFSET ?",List.of(id,size,(long)page*size));
+            var rows=new HashMap<Long,Contract>();for(var input:loadContractInputs(c,ids))rows.put(input.id(),contractView(input));
+            var service=new DemoClientService(this);
+            return new DemoClientService.RelatedContractPage(ids.stream().map(key->{
+                var contract=rows.get(key);var roles=service.contractRoles(contract,clientId);
+                return new DemoClientService.RelatedContract(contract,roles.isEmpty()?List.of("Связь через операцию"):roles);
+            }).toList(),total,page);
+        });
+    }
+    private Map<String,String> effectiveManualReasons(DemoOperationState state) {
+        var result=new HashMap<String,String>();for(var entry:state.queueReasons().entrySet()) {
+            String reason=state.manualReason(entry.getKey());
+            if(reason==null)reason=state.previousContract(entry.getKey())!=null?"Договор отвязан сотрудником":entry.getValue();
+            if(!reason.isBlank())result.put(entry.getKey(),reason);
+        }return result;
+    }
+    @Override public List<String> manualReasons(DemoOperationState state) {return effectiveManualReasons(state).values().stream().distinct().sorted().toList();}
+    @Override public DemoManualReviewService.Page manualPage(String text,String reason,int requested,int size,DemoOperationState state) {
+        if(size<1||size>JdbcDemoOperationLoader.PAGE_SIZE)throw new IllegalArgumentException("Недопустимый размер страницы");
+        return readMatchingSnapshot(()->read(c->{
+            var reasons=effectiveManualReasons(state);
+            if(reasons.isEmpty())return new DemoManualReviewService.Page(List.of(),0,0,1);
+            String json=tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(reasons.entrySet().stream().map(e->Map.of("reference",e.getKey(),"reason",e.getValue())).toList());
+            String needle=Objects.toString(text,"").toLowerCase(Locale.ROOT).replaceAll("[\\p{Z}\\s]+"," ").trim();
+            String where=" FROM operation o JOIN JSON_TABLE(?, '$[*]' COLUMNS(reference VARCHAR(128) PATH '$.reference',reason TEXT PATH '$.reason')) j ON o.reference COLLATE utf8mb4_0900_bin=j.reference COLLATE utf8mb4_0900_bin ";
+            String filter=" WHERE o.contract_id IS NULL";var args=new ArrayList<Object>(List.of(json));
+            if(reason!=null&&!reason.isBlank()){filter+=" AND j.reason COLLATE utf8mb4_0900_bin=?";args.add(reason);}
+            if(!needle.isEmpty()){
+                where+=" LEFT JOIN operation_party_role pr ON pr.code='PAYER' LEFT JOIN operation_party p ON p.operation_id=o.id AND p.role_id=pr.id LEFT JOIN client pc ON pc.id=p.client_id LEFT JOIN operation_party_role rr ON rr.code='RECIPIENT' LEFT JOIN operation_party r ON r.operation_id=o.id AND r.role_id=rr.id LEFT JOIN client rc ON rc.id=r.client_id ";
+                var fields=List.of("o.reference","o.payment_purpose",JdbcDemoRegistry.partyName("p","pc"),JdbcDemoRegistry.partyName("r","rc"),"COALESCE(NULLIF(p.inn,''),pc.inn,'')","COALESCE(NULLIF(r.inn,''),rc.inn,'')");
+                filter+=" AND ("+String.join(" OR ",fields.stream().map(f->"LOCATE(?,"+JdbcContractDirectory.normalized(f)+")>0").toList())+")";for(var ignored:fields)args.add(needle);
+            }
+            int total=Math.toIntExact(JdbcDemoRegistry.number(c,"SELECT COUNT(*)"+where+filter,args));
+            int pages=Math.max(1,Math.ceilDiv(total,size)),page=Math.min(Math.max(0,requested),pages-1);
+            args.add(size);args.add((long)page*size);
+            var ids=JdbcDemoRegistry.ids(c,"SELECT o.id"+where+filter+" ORDER BY "+JdbcDemoRegistry.javaOrder("o.reference")+" LIMIT ? OFFSET ?",args);
+            return new DemoManualReviewService.Page(JdbcDemoOperationLoader.byIds(c,ids).stream().map(this::view).toList(),total,page,pages);
+        }));
     }
     @Override public List<Party> parties() { return clients; }
     @Override public List<Party> parties(DemoOperationState ignored) { return clients; }
@@ -612,6 +717,52 @@ public class JdbcDemoDataService extends DemoDataService {
     @Override public Party client(String id, DemoOperationState ignored) { return client(id); }
     @Override public boolean hasMatchingSource() { return true; }
     public JdbcBulkPreview bulkPreview() { return bulkPreview; }
+    public record BulkPresentation(Operation operation,boolean amountKnown) { }
+    /** Bounded current row metadata; does not read saved evidence, candidates or run a matcher. */
+    public Map<Long,BulkPresentation> bulkPresentations(ru.urfu.alphamatcher.demo.DemoUser user,String job,long page) {
+        var visible=bulkPreview.page(user,job,page).rows();
+        return read(c -> {
+            var result=new java.util.HashMap<Long,BulkPresentation>();
+            if(!visible.isEmpty())for(var row:JdbcDemoOperationLoader.byIds(c,visible.stream().map(JdbcBulkPreview.Result::id).toList()))
+                result.put(row.operation().id(),new BulkPresentation(view(row),row.amount()!=null));
+            return Map.copyOf(result);
+        });
+    }
+
+
+    /** Queue selected saved proposals under the same revision/employee locks as durable bulk apply. */
+    public JdbcBulkPreview.ManualResult queueBulkManual(ru.urfu.alphamatcher.demo.DemoUser user,String id,long token) {
+        synchronized(state) {
+            return bulkPreview.connection(false,c -> {
+                try {
+                    var locked=JdbcBulkManual.lock(c,user,id,token);
+                    if(locked==null) {var old=JdbcBulkManual.done(c,id,true);c.rollback();return new JdbcBulkPreview.ManualResult(old.selected(),old.queued());}
+                    if(commitUncertain)throw new IllegalStateException(RESTART_REQUIRED);
+                    byte[] current=readEmployeeState(c,true);
+                    if(current!=null) {
+                        try {confirmation.set(c);state.restoreEmployeeSnapshot(EmployeeSnapshotCodec.decode(current));}
+                        catch(java.io.IOException|ClassNotFoundException failure){throw new SQLException("Не удалось прочитать состояние сотрудников.",failure);}
+                        finally {confirmation.remove();}
+                    }
+                    confirmation.set(c);
+                    try {
+                        return state.atomically(() -> {
+                            try {
+                                var result=JdbcBulkManual.queue(c,user,id,locked,state,source);
+                                if(Thread.currentThread().isInterrupted())throw new IllegalStateException("Передача прервана; изменения отменены.");
+                                byte[] saved=saveEmployeeState(c,state);
+                                if(Thread.currentThread().isInterrupted())throw new IllegalStateException("Передача прервана; изменения отменены.");
+                                try {c.commit();}catch(SQLException failure){commitUncertain=true;throw failure;}
+                                persistedEmployeeSnapshot=saved;
+                                return new JdbcBulkPreview.ManualResult(result.selected(),result.queued());
+                            }catch(SQLException failure){throw new IllegalStateException("Не удалось сохранить передачу на ручной разбор.",failure);}
+                        });
+                    }finally{confirmation.remove();}
+                }catch(RuntimeException|SQLException failure){try{c.rollback();}catch(SQLException rollback){failure.addSuppressed(rollback);}throw failure;}
+            });
+        }
+    }
+
     @Override public String operationStatus(String reference) {
         return read(c -> {
             try (var q = JdbcDemoRegistry.prepare(c, """
@@ -654,7 +805,7 @@ public class JdbcDemoDataService extends DemoDataService {
                 return source.operation(c, id).map(op -> {
                     if (!op.activeStatus() || !Set.of("LOADED", "PROCESSED").contains(op.status())) return op;
                     // Preview eligibility only. The payment's status and confirmed link stay in the source.
-                    return new MatchingModel.Operation(op.id(), op.purpose(), "LOADED", true, null, op.parties());
+                    return new MatchingModel.Operation(op.id(), op.purpose(), "LOADED", true, null, op.parties(),op.amountRub(),op.operationAt());
                 });
             }
             @Override public List<MatchingModel.Candidate> candidates(Connection c, PurposeParser.Features features)
@@ -677,7 +828,7 @@ public class JdbcDemoDataService extends DemoDataService {
 
     private static void requireCurrentOperation(Operation shown, JdbcDemoOperationLoader.Row row) {
         if (row == null || !shown.sourceVersion().equals(JdbcDemoOperationLoader.version(row)))
-            throw new IllegalStateException("Данные операции изменились в MySQL. Откройте операцию заново.");
+            throw new IllegalStateException("Данные операции изменились. Откройте операцию заново.");
     }
 
     private void persistLink(String reference, DemoOperationState.Match previous, String next) {
@@ -696,7 +847,7 @@ public class JdbcDemoDataService extends DemoDataService {
                     try (var r = s.executeQuery()) {
                         if (!r.next() || !Objects.equals(r.getObject(1, Long.class),
                                 previous == null ? null : numericContract(previous.contractId())))
-                            throw new IllegalStateException("Состояние операции в MySQL изменилось. Подтверждение отменено.");
+                            throw new IllegalStateException("Состояние операции изменилось. Подтверждение отменено.");
                     }
                 }
                 try (var s = c.prepareStatement("UPDATE operation SET contract_id=? WHERE id=?")) {
@@ -704,7 +855,7 @@ public class JdbcDemoDataService extends DemoDataService {
                     s.setLong(2, id);
                     if (s.executeUpdate() != 1) throw new SQLException("Операция не обновлена");
                 }
-            } catch (SQLException e) { throw new IllegalStateException("Не удалось сохранить подтверждённую связь в тестовой MySQL", e); }
+            } catch (SQLException e) { throw new IllegalStateException("Не удалось сохранить подтверждённую привязку в базе данных", e); }
     }
 
     private long numericContract(String id) {
@@ -760,27 +911,30 @@ public class JdbcDemoDataService extends DemoDataService {
     }
 
     private List<ContractInput> loadContractInputs(Connection c) throws SQLException {
+        return loadContractInputs(c,null);
+    }
+    private List<ContractInput> loadContractInputs(Connection c,List<Long> ids) throws SQLException {
+        if(ids!=null&&ids.isEmpty())return List.of();
+        String keys=ids==null?"":String.join(",",Collections.nCopies(ids.size(),"?"));
+        List<?> args=ids==null?List.of():ids;
         var result = new ArrayList<ContractInput>();
         var parties = new LinkedHashMap<Long, Map<String, MatchingModel.Party>>();
-        try (var s = c.createStatement()) {
-            s.setFetchSize(Integer.MIN_VALUE);
-            try (var r = s.executeQuery("""
+        try (var s = JdbcDemoRegistry.prepare(c,"""
                     SELECT p.contract_id,r.code,p.client_id,p.inn,c.inn client_inn,p.name,
                            c.name client_name,c.last_name,c.first_name,c.middle_name,r.is_active
                     FROM contract_party p JOIN contract_party_role r ON r.id=p.role_id
-                    LEFT JOIN client c ON c.id=p.client_id ORDER BY p.contract_id,p.id
-                    """)) {
+                    LEFT JOIN client c ON c.id=p.client_id
+                    """+(ids==null?"":" WHERE p.contract_id IN ("+keys+")")+" ORDER BY p.contract_id,p.id",args)) {
+            s.setFetchSize(Integer.MIN_VALUE);
+            try (var r = s.executeQuery()) {
                 while (r.next()) parties.computeIfAbsent(r.getLong(1), k -> new LinkedHashMap<>()).put(r.getString(2),
                         new MatchingModel.Party(r.getObject(3,Long.class),r.getString(4),r.getString(5),r.getBoolean(11),
                                 r.getString(6),r.getString(7),r.getString(8),r.getString(9),r.getString(10)));
             }
         }
-        try (var s = c.createStatement()) {
+        try (var s = JdbcDemoRegistry.prepare(c,"SELECT c.id,c.contract_number,c.contract_date,t.name FROM contract c JOIN contract_type t ON t.id=c.contract_type_id"+(ids==null?"":" WHERE c.id IN ("+keys+")")+" ORDER BY c.id",args)) {
             s.setFetchSize(Integer.MIN_VALUE);
-            try (var r = s.executeQuery("""
-                    SELECT c.id,c.contract_number,c.contract_date,t.name FROM contract c
-                    JOIN contract_type t ON t.id=c.contract_type_id ORDER BY c.id
-                    """)) {
+            try (var r = s.executeQuery()) {
                 while (r.next()) {
                     long id = r.getLong(1);
                     var roles = parties.remove(id);
@@ -820,7 +974,7 @@ public class JdbcDemoDataService extends DemoDataService {
         Long linked = operation.linkedContractId();
         return new Operation(row.reference(), row.timestamp(), party(operation.parties().get("PAYER")),
                 party(operation.parties().get("RECIPIENT")),
-                Objects.requireNonNullElse(row.amount(), BigDecimal.ZERO), operation.purpose(),
+                row.amount(), operation.purpose(),
                 linked == null ? "" : contractReference(linked), linked == null ? "" : "Вручную",
                 "", List.of(), linked == null ? "" : "Исходная синтетическая привязка",
                 linked == null ? "" : "Fixture", linked == null ? null : LocalDateTime.of(2026,10,1,10,0),

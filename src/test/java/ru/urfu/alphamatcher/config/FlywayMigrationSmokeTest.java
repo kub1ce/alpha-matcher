@@ -7,6 +7,8 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.List;
+import java.util.Arrays;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -19,6 +21,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 /** Opt-in only: the caller must supply a fresh owned MySQL server, never a working database. */
 @EnabledIfEnvironmentVariable(named = "ALPHA_MATCHER_MIGRATION_SMOKE_URL", matches = ".+")
 class FlywayMigrationSmokeTest {
+    private static final List<String> MIGRATIONS = List.of("1", "2", "3", "4", "5", "6", "7", "8", "9");
     private static String env(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) throw new IllegalStateException("Missing owned smoke setting: " + name);
@@ -51,25 +54,65 @@ class FlywayMigrationSmokeTest {
             assertEquals(Set.of(), tables(admin, "alpha_matcher"));
             assertEquals(Set.of("marker"), tables(admin, "unrelated_probe"));
 
+            boolean clean="true".equals(System.getenv("ALPHA_MATCHER_MIGRATION_SMOKE_CLEAN"));
+            int firstTarget=clean?9:8;
+            application(url).withPropertyValues("spring.flyway.target="+firstTarget).run(context -> {
+                assertNull(context.getStartupFailure());
+                assertEquals(MIGRATIONS.subList(0,firstTarget),appliedVersions(context.getBean(Flyway.class)));
+            });
+            // Upgrade a real V8 preview row without rewriting its legacy evidence.
+            String legacy="ENGINE:1.2.13-i3-evidence\nsynthetic legacy migration probe";
+            try(var statement=admin.createStatement()) {
+                statement.executeUpdate("""
+                        INSERT INTO bulk_preview_job(id,initiator,from_date,to_date,include_processed,status,
+                        inspected,selected_count,review_count) VALUES
+                        ('migration-probe','a.rozhkov@bank.internal','2026-10-01','2026-10-31',TRUE,'READY',1,1,1)
+                        """);
+            }
+            try(var insert=admin.prepareStatement("""
+                    INSERT INTO bulk_preview_row(job_id,operation_id,operation_reference,source_version,decision_status,decision)
+                    VALUES('migration-probe',1,'MIGRATION-PROBE',?,'REVIEW',?)
+                    """)) {
+                insert.setString(1,"0".repeat(64));insert.setString(2,legacy);assertEquals(1,insert.executeUpdate());
+            }
+            try(var statement=admin.createStatement()) {
+                statement.executeUpdate("INSERT INTO bulk_execution(job_id,status,expected_revision,processed,packages) VALUES('migration-probe','COMPLETED',0,1,1)");
+                statement.executeUpdate("INSERT INTO bulk_execution_result(job_id,operation_id,package_number,operation_reference,actor,outcome) VALUES('migration-probe',1,1,'MIGRATION-PROBE','a.rozhkov@bank.internal','SKIPPED')");
+            }
+            var historyBefore=values(admin,"SELECT CONCAT(job_id,':',operation_id,':',actor,':',outcome,':',recorded_at) FROM bulk_execution_result");
             application(url).run(context -> {
                 assertNull(context.getStartupFailure());
                 Flyway flyway = context.getBean(Flyway.class);
                 assertTrue(flyway.validateWithResult().validationSuccessful);
-                assertEquals(6, flyway.info().applied().length);
-                assertEquals("1", flyway.info().applied()[0].getVersion().toString());
-                assertEquals("2", flyway.info().applied()[1].getVersion().toString());
-                assertEquals("3", flyway.info().applied()[2].getVersion().toString());
-                assertEquals("4", flyway.info().applied()[3].getVersion().toString());
-                assertEquals("5", flyway.info().applied()[4].getVersion().toString());
-                assertEquals("6", flyway.info().applied()[5].getVersion().toString());
+                assertEquals(MIGRATIONS, appliedVersions(flyway));
             });
+            assertEquals(Set.of(legacy),values(admin,"SELECT decision FROM bulk_preview_row WHERE job_id='migration-probe'"));
+            assertEquals(historyBefore,values(admin,"SELECT CONCAT(job_id,':',operation_id,':',actor,':',outcome,':',recorded_at) FROM bulk_execution_result"));
+            assertEquals(Set.of("0"),values(admin,"SELECT on_manual FROM bulk_preview_row WHERE job_id='migration-probe'"));
+            assertEquals(Set.of("0:0"),values(admin,"SELECT CONCAT(manual_count,':',parameters_json IS NOT NULL) FROM bulk_preview_job WHERE id='migration-probe'"));
+            assertEquals(Set.of(),values(admin,"SELECT job_id FROM bulk_manual_execution"));
             assertEquals(Set.of("client_type", "document_type", "legal_form", "contract_type", "contract_party_role",
                     "operation_party_role", "operation_status", "client", "contract", "contract_party", "operation",
                     "operation_party", "operation_contract_candidate", "flyway_schema_history",
                     "bulk_preview_job", "bulk_preview_row", "bulk_source_revision", "bulk_executor_permission",
-                    "bulk_execution", "bulk_execution_result", "registry_gram_state", "registry_gram"), tables(admin, "alpha_matcher"));
+                    "bulk_execution", "bulk_execution_result", "bulk_manual_execution", "registry_gram_state", "registry_gram"), tables(admin, "alpha_matcher"));
             assertEquals(schemasBefore, values(admin, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA"));
             assertEquals(Set.of("keep"), values(admin, "SELECT value FROM unrelated_probe.marker"));
+            assertEquals(Set.of("name:1", "contract_id:2"), values(admin, """
+                    SELECT CONCAT(COLUMN_NAME,':',SEQ_IN_INDEX) FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA='alpha_matcher' AND TABLE_NAME='contract_party'
+                    AND INDEX_NAME='ix_contract_party_name_contract'
+                    """));
+            assertEquals(Set.of("last_name:1", "first_name:2", "middle_name:3"), values(admin, """
+                    SELECT CONCAT(COLUMN_NAME,':',SEQ_IN_INDEX) FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA='alpha_matcher' AND TABLE_NAME='client'
+                    AND INDEX_NAME='ix_client_full_name'
+                    """));
+            assertEquals(Set.of("job_id:1", "operation_id:2", "decision_status:3"), values(admin, """
+                    SELECT CONCAT(COLUMN_NAME,':',SEQ_IN_INDEX) FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA='alpha_matcher' AND TABLE_NAME='bulk_preview_row'
+                    AND INDEX_NAME='ix_bulk_preview_paging'
+                    """));
 
             try (var statement = admin.createStatement()) {
                 statement.executeUpdate("INSERT INTO alpha_matcher.legal_form(code,name) VALUES ('KEEP','Existing row')");
@@ -77,7 +120,7 @@ class FlywayMigrationSmokeTest {
             application(url).run(context -> {
                 assertNull(context.getStartupFailure());
                 assertTrue(context.getBean(Flyway.class).validateWithResult().validationSuccessful);
-                assertEquals(6, context.getBean(Flyway.class).info().applied().length);
+                assertEquals(MIGRATIONS, appliedVersions(context.getBean(Flyway.class)));
             });
             assertEquals(Set.of("Existing row"), values(admin, "SELECT name FROM alpha_matcher.legal_form WHERE code='KEEP'"));
 
@@ -99,6 +142,10 @@ class FlywayMigrationSmokeTest {
             assertEquals(Set.of("marker"), tables(admin, "unrelated_probe"));
             assertEquals(Set.of("keep"), values(admin, "SELECT value FROM unrelated_probe.marker"));
         }
+    }
+
+    private static List<String> appliedVersions(Flyway flyway) {
+        return Arrays.stream(flyway.info().applied()).map(m -> m.getVersion().toString()).toList();
     }
 
     private static Set<String> tables(Connection connection, String schema) throws Exception {

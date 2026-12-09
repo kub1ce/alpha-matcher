@@ -40,7 +40,7 @@ public class DemoContractService {
     public String number(Contract contract) { return data.contractNumber(contract); }
 
     public List<String> types() {
-        return data.contracts().stream().map(Contract::type).distinct().sorted().toList();
+        return data.contractTypes();
     }
 
     public List<Operation> linkedOperations(String contractId, DemoOperationState state) {
@@ -59,6 +59,9 @@ public class DemoContractService {
     }
 
     public Page search(Query query, int requestedPage, int pageSize, DemoOperationState state) {
+        return data.contractPage(query,requestedPage,pageSize,state);
+    }
+    public Page searchLocal(Query query, int requestedPage, int pageSize, DemoOperationState state) {
         if (pageSize < 1) throw new IllegalArgumentException("Размер страницы должен быть положительным");
         List<Hit> filtered = hits(data.contracts().stream()
                 .filter(contract -> query.type() == null || query.type().isBlank()
@@ -102,13 +105,17 @@ public class DemoContractService {
     }
 
     private Match match(Contract contract, Search search, DemoOperationState state) {
+        return match(contract,search,search.inn?data.contractParty(contract,true,state):null,search.inn?data.contractParty(contract,false,state):null);
+    }
+    public Match match(Contract contract,String text,DemoDataService.ContractParties parties) {
+        return match(contract,new Search(text),parties.payer(),parties.recipient());
+    }
+    private Match match(Contract contract,Search search,DemoDataService.Party payer,DemoDataService.Party recipient) {
         if (search.text.isEmpty()) return Match.ALL;
         if (search.number.isEmpty()) return null;
         String number = normalizedNumber(normalizedText(number(contract)));
         if (number.equals(search.number)) return Match.EXACT_NUMBER;
         if (search.inn) {
-            var payer = data.contractParty(contract, true, state);
-            var recipient = data.contractParty(contract, false, state);
             return Stream.of(payer, recipient, contract.beneficiary()).filter(Objects::nonNull)
                     .anyMatch(p -> search.text.equals(p.inn())) ? Match.INN : null;
         }

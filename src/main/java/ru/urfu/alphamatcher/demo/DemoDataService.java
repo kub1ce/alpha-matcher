@@ -13,6 +13,34 @@ import com.vaadin.flow.server.VaadinSession;
 
 @Service
 public class DemoDataService {
+    public int contractCount() { return contracts().size(); }
+    public record ContractParties(Party payer,Party recipient) { }
+    public java.util.Map<String,ContractParties> contractParties(List<Contract> rows,DemoOperationState state) {
+        var result=new java.util.HashMap<String,ContractParties>();for(var c:rows)result.put(c.id(),new ContractParties(contractParty(c,true,state),contractParty(c,false,state)));return java.util.Map.copyOf(result);
+    }
+    public java.util.Map<String,Integer> contractLinkedCounts(Set<String> ids,DemoOperationState state) {
+        var result=new java.util.HashMap<String,Integer>();for(var id:ids)result.put(id,linkedCount(id,state));return java.util.Map.copyOf(result);
+    }
+    public List<String> contractTypes() { return contracts().stream().map(Contract::type).distinct().sorted().toList(); }
+    public DemoContractService.Page contractPage(DemoContractService.Query query,int requested,int size,DemoOperationState state) {
+        return new DemoContractService(this).searchLocal(query,requested,size,state);
+    }
+    public Set<String> beneficiaryContractIds(String clientId) {
+        return contracts().stream().filter(c->c.beneficiary()!=null&&clientId.equals(c.beneficiary().id())).map(Contract::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+    public java.util.Map<String,Integer> clientContractCounts(Set<String> clients,DemoOperationState state) {
+        var service=new DemoClientService(this);var result=new java.util.HashMap<String,Integer>();
+        for(var id:clients)result.put(id,service.contracts(id,state).size());return java.util.Map.copyOf(result);
+    }
+    public DemoClientService.RelatedContractPage clientContractPage(String id,DemoOperationState state,int requested,int size) {
+        if(size<1)throw new IllegalArgumentException("Размер страницы должен быть положительным");
+        var rows=new DemoClientService(this).contracts(id,state);int page=Math.min(Math.max(0,requested),Math.max(0,Math.ceilDiv(rows.size(),size)-1));
+        return new DemoClientService.RelatedContractPage(rows.subList(page*size,Math.min(rows.size(),(page+1)*size)),rows.size(),page);
+    }
+    public DemoManualReviewService.Page manualPage(String text,String reason,int requested,int size,DemoOperationState state) {
+        return new DemoManualReviewService(this).searchLocal(text,reason,requested,size,state);
+    }
+    public List<String> manualReasons(DemoOperationState state) { return manualItems(state).stream().map(ManualItem::reason).distinct().sorted().toList(); }
     public DemoOperationState.Page linkedOperations(String contractId, DemoOperationState state, int requested, int size) {
         return operationPage(state.all().stream().filter(op -> {
             var match=state.match(op.id());
@@ -86,6 +114,7 @@ public class DemoDataService {
         }
         public String date() { return timestamp.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")); }
         public String amountText() {
+            if(amount==null)return "Не указана";
             BigDecimal displayed = amount.stripTrailingZeros();
             NumberFormat format = NumberFormat.getNumberInstance(Locale.forLanguageTag("ru-RU"));
             format.setMaximumFractionDigits(Math.max(0, displayed.scale()));
@@ -238,7 +267,7 @@ public class DemoDataService {
     }
 
     public ru.urfu.alphamatcher.experiment.MatchingModel.Decision analyze(String operationReference) {
-        throw new IllegalStateException("Полный анализ недоступен: включите профиль jdbc-demo с изолированной тестовой MySQL. Проверка парсинга работает без БД.");
+        throw new IllegalStateException("Полный анализ недоступен: источник банковских данных не подключён. Доступен разбор текста без проверки договоров и участников по базе данных.");
     }
     public ru.urfu.alphamatcher.experiment.MatchingModel.Decision analyze(Operation operation) { return analyze(operation.id()); }
     public ru.urfu.alphamatcher.experiment.MatchingModel.Decision reanalyze(Operation operation) { return analyze(operation); }
@@ -248,7 +277,7 @@ public class DemoDataService {
     public String contractReference(long databaseId) { return "DB-" + databaseId; }
     public boolean hasMatchingSource() { return false; }
     public String operationStatus(String reference) { return "LOADED"; }
-    public String sourceLabel() { return "Тестовая среда"; }
+    public String sourceLabel() { return ""; }
 
     public DemoOperationState state() {
         VaadinSession session = VaadinSession.getCurrent();
@@ -315,6 +344,10 @@ public class DemoDataService {
             result.add(new Run(run.id(), run.time().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")),
                     run.selected(), run.applied(), run.manual()));
         return List.copyOf(result);
+    }
+    public List<Run> recentRuns() {
+        return state().batchRuns().stream().sorted(java.util.Comparator.comparing(DemoOperationState.BatchRun::time).reversed()).limit(3)
+                .map(run -> new Run(run.id(),run.time().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME),run.selected(),run.applied(),run.manual())).toList();
     }
     /** Explicitly loaded stage-5 demo batch; never replaces existing session operations. */
     public List<Operation> matchingBatch() {

@@ -59,7 +59,7 @@ class ParallelMatcherMySqlIT {
     @Test void serverSelectCounterExcludesItsOwnProfilingQueries() {
         var config=new ParallelMatcher.Config(1,1,Duration.ofMinutes(1),Duration.ofSeconds(20),true);
         var summary=new ParallelMatcher().run(List.of(1L),config,new ParallelMatcher.Cancellation(),o->assertEquals(ParallelMatcher.State.SUCCESS,o.state()));
-        assertTrue(summary.sqlCountsComplete());assertEquals(2,summary.selects());noWorkersRemain();
+        assertTrue(summary.sqlCountsComplete());assertEquals(3,summary.selects());noWorkersRemain();
     }
     @Test void jdbcFailureClosesSessionAndLaterIdsRecoverWithoutRetryingTheFailedId() throws Exception {
         var expected=reference(FIXTURE);

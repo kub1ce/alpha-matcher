@@ -13,9 +13,9 @@ class StreamingDifferentialTest {
         Path root=Path.of(System.getProperty("basedir","."));
         Path classes=root.resolve("stage4batch/runs/differential-"+System.nanoTime());Files.createDirectories(classes);
         var arguments=new ArrayList<String>(List.of("-encoding","UTF-8","-classpath",classes.toString(),"-d",classes.toString()));
-        var controlled=Set.of("NameNormalizer.java","IdentityRules.java","IdentifierRules.java","ContextRules.java",
+        var controlled=Set.of("NameNormalizer.java","NameMorphology.java","Inn.java","DiagnosticFinding.java","IdentityRules.java","IdentifierRules.java","ContextRules.java",
                 "PaymentObject.java","PurposeParser.java","WindowedText.java","ContractBoundaries.java",
-                "MentionContexts.java","UnicodeEvidence.java");
+                "MentionContexts.java","UnicodeEvidence.java","PaymentDetails.java","ContractHeaders.java");
         try(var sources=Files.walk(root.resolve("stage4batch/baseline-4b1/src/main/java"))) {
             arguments.addAll(sources.filter(p->p.toString().endsWith(".java") && !controlled.contains(p.getFileName().toString())).map(Path::toString).sorted().toList());
         }
@@ -37,11 +37,13 @@ class StreamingDifferentialTest {
                 .replace("            IdentifierRules.extract(normalized,out,budget);",
                         "            MentionContexts.inspect(normalized,out,budget);\n            IdentifierRules.extract(normalized,out,budget);");
         adapted=adapted.replace("ContractNumbers.variants(List.copyOf(out.numbers))","ContractNumbers.variants(out.references.stream().flatMap(r->r.alternatives().stream()).distinct().toList())")
-                .replace("List.copyOf(out.organizations),out.claims);","List.copyOf(out.organizations),out.claims,out.references,contractCompleteness(finished,out.issues,out.references,out.numbers));")
-                .replace("var out=new Evidence();","boolean finished=false; var out=new Evidence();")
-                .replace("        } catch(ParsingBudget.Limit limit)","            finished=true;\n        } catch(ParsingBudget.Limit limit)");
+                .replace("List.copyOf(out.organizations),out.claims);","List.copyOf(out.organizations),out.claims,out.references,contractCompleteness(finished,out.issues,out.references,out.numbers),details);")
+                .replace("var out=new Evidence();","boolean finished=false; PaymentDetails details=PaymentDetails.empty(); var out=new Evidence();")
+                .replace("        } catch(ParsingBudget.Limit limit)","            details=PaymentDetails.extract(text,List.copyOf(out.names.values()),budget); finished=true;\n        } catch(ParsingBudget.Limit limit)");
         Path adapter=classes.resolve("PurposeParser.java");Files.writeString(adapter,adapted);arguments.add(adapter.toString());
         assertEquals(0,ToolProvider.getSystemJavaCompiler().run(null,null,null,arguments.toArray(String[]::new)));
+        Path morphology=classes.resolve("ru/urfu/alphamatcher/experiment/morphology");Files.createDirectories(morphology);
+        Files.copy(root.resolve("src/main/resources/ru/urfu/alphamatcher/experiment/morphology/rules.tsv"),morphology.resolve("rules.tsv"));
         int checked=0;
         try(var loader=new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()},ClassLoader.getPlatformClassLoader())) {
             var type=loader.loadClass("ru.urfu.alphamatcher.experiment.PurposeParser");var old=type.getConstructor().newInstance();var parse=type.getMethod("parse",String.class);

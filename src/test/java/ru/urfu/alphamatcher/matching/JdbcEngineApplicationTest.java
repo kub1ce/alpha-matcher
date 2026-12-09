@@ -108,9 +108,12 @@ class JdbcEngineApplicationTest {
         var service = new DemoMatchingService(data);
         var old = preview(service, state);
         var originalAmount = state.operation("EXP-001").amount();
+        try(var c=connection();var q=c.createStatement();var r=q.executeQuery("SELECT amount_rub FROM operation WHERE id=1")){
+            assertTrue(r.next());assertEquals(r.getBigDecimal(1),originalAmount,"The adapter must preserve NULL, including fixture restoration");
+        }
         try (var c = connection();
              var update = c.prepareStatement("UPDATE operation SET amount_rub=? WHERE id=1")) {
-            update.setBigDecimal(1, originalAmount.add(java.math.BigDecimal.ONE));
+            update.setBigDecimal(1, originalAmount==null?java.math.BigDecimal.ONE:originalAmount.add(java.math.BigDecimal.ONE));
             assertEquals(1, update.executeUpdate());
             try {
                 assertThrows(IllegalStateException.class,

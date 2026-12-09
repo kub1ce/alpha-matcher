@@ -112,6 +112,9 @@ public class ClientsView extends Div {
     private void refreshFromStart() { saved.page = 0; refresh(); }
 
     private void refresh() {
+        data.readMatchingSnapshot(()->{refreshSnapshot();return null;});
+    }
+    private void refreshSnapshot() {
         String affiliationKey = BANK.equals(saved.affiliation) ? "bank"
                 : EXTERNAL.equals(saved.affiliation) ? "external" : "";
         DemoClientService.Page result = clients.search(new DemoClientService.Query(saved.search,
@@ -133,10 +136,11 @@ public class ClientsView extends Div {
         rows.removeAll();
         if (result.rows().isEmpty()) rows.add(UiParts.text("registry-empty",
                 "Клиенты по заданным условиям не найдены"));
-        for (DemoDataService.Party party : result.rows()) rows.add(row(party));
+        var counts=data.clientContractCounts(result.rows().stream().map(DemoDataService.Party::id).collect(java.util.stream.Collectors.toSet()),state);
+        for (DemoDataService.Party party : result.rows()) rows.add(row(party,counts.getOrDefault(party.id(),0)));
     }
 
-    private Div row(DemoDataService.Party party) {
+    private Div row(DemoDataService.Party party,int contractsCount) {
         RouterLink id = link(party.id(), party.id());
         RouterLink name = link(party.id(), party.name());
         name.addClassName("clients-name");
@@ -151,7 +155,7 @@ public class ClientsView extends Div {
                 UiParts.text(party.pin().isBlank() ? "contracts-absent" : "contracts-date",
                         party.pin().isBlank() ? "Не указан" : party.pin()),
                 UiParts.text("contracts-operation-count",
-                        String.valueOf(clients.contracts(party.id(), state).size())),
+                        String.valueOf(contractsCount)),
                 listedMark(party));
     }
 

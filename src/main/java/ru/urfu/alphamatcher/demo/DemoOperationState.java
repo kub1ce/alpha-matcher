@@ -475,7 +475,7 @@ public class DemoOperationState implements Serializable {
         }
         Comparator<Operation> comparator = switch (Objects.toString(query.sort(), "date")) {
             case "id" -> Comparator.comparing(Operation::id);
-            case "amount" -> Comparator.comparing(Operation::amount);
+            case "amount" -> Comparator.comparing(Operation::amount,Comparator.nullsLast(java.math.BigDecimal::compareTo));
             case "payer" -> Comparator.comparing(op -> op.payer().name());
             case "recipient" -> Comparator.comparing(op -> op.recipient().name());
             default -> Comparator.comparing(Operation::timestamp);

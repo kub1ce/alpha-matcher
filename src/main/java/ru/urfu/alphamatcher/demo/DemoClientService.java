@@ -16,6 +16,7 @@ public class DemoClientService {
     public record Query(String search, String type, String affiliation, String sort, boolean descending) { }
     public record Page(List<Party> rows, int total, int page, int pages) { }
     public record RelatedContract(Contract contract, List<String> roles) { }
+    public record RelatedContractPage(List<RelatedContract> rows,int total,int page) { }
     public record RelatedOperation(Operation operation, List<String> roles) { }
     public record RelatedOperationPage(List<RelatedOperation> rows, int total, int page) { }
 
@@ -28,14 +29,16 @@ public class DemoClientService {
     }
 
     public Page search(Query query, int requestedPage, int pageSize, DemoOperationState state) {
+        if(pageSize<1)throw new IllegalArgumentException("Размер страницы должен быть положительным");
         String needle = DemoContractService.normalizedText(query.search());
+        var counts="contracts".equals(query.sort())?data.clientContractCounts(data.parties(state).stream().map(Party::id).collect(java.util.stream.Collectors.toSet()),state):Map.<String,Integer>of();
         Comparator<Party> comparator = switch (query.sort()) {
             case "name" -> Comparator.comparing(Party::name);
             case "type" -> Comparator.comparing(Party::type).thenComparing(Party::id);
             case "inn" -> Comparator.comparing(Party::inn).thenComparing(Party::id);
             case "bank" -> Comparator.comparing(Party::bankClient).thenComparing(Party::id);
             case "pin" -> Comparator.comparing(Party::pin).thenComparing(Party::id);
-            case "contracts" -> Comparator.comparingInt((Party p) -> contracts(p.id(), state).size())
+            case "contracts" -> Comparator.comparingInt((Party p) -> counts.getOrDefault(p.id(),0))
                     .thenComparing(Party::id);
             default -> Comparator.comparing(Party::id);
         };
@@ -81,9 +84,10 @@ public class DemoClientService {
     }
 
     public RelatedOperationPage operationPage(String clientId, DemoOperationState state, int requested, int size) {
-        var beneficiaryContracts=data.contracts().stream()
-                .filter(contract -> contract.beneficiary()!=null && clientId.equals(contract.beneficiary().id()))
-                .map(Contract::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return data.readMatchingSnapshot(()->operationPageSnapshot(clientId,state,requested,size));
+    }
+    private RelatedOperationPage operationPageSnapshot(String clientId,DemoOperationState state,int requested,int size) {
+        var beneficiaryContracts=data.beneficiaryContractIds(clientId);
         var page=data.clientOperations(clientId,beneficiaryContracts,state,requested,size);
         return new RelatedOperationPage(page.rows().stream()
                 .map(operation -> relatedOperation(clientId,state,operation)).toList(),page.total(),page.page());

@@ -18,17 +18,103 @@ import ru.urfu.alphamatcher.experiment.MatchingModel.Status;
 /** Durable, read-only financial preview in the owned JDBC catalog. */
 public final class JdbcBulkPreview {
     private final int chunk = bulkSetting("alpha.bulk.preview-chunk", 64, JdbcDemoOperationLoader.PAGE_SIZE);
-    private final int workers = bulkSetting("alpha.bulk.workers", 1, 8);
+    private final int workers = bulkSetting("alpha.bulk.workers", 4, 8);
+    // Keep the default preview on one repeatable-read snapshot across all pages.
+    private final int previewWorkers = bulkSetting("alpha.bulk.preview-workers", 1, 8);
     private static final int VIEW_PAGE = 10;
     private final DataSource source;
     private final AtomicReference<String> active = new AtomicReference<>();
     private final JdbcBulkExecution execution;
 
     public record Job(String id, String status, long inspected, long selected, long safe,
-                      long review, long absent, long skipped, String reason, long selectionToken) { }
+                      long review, long absent, long skipped, String reason, long selectionToken, long manual) {
+        public Job(String id,String status,long inspected,long selected,long safe,long review,long absent,long skipped,String reason,long token) {
+            this(id,status,inspected,selected,safe,review,absent,skipped,reason,token,0);
+        }
+    }
     public record Result(long id, String reference, String status, Long contract,
-                         boolean selected, String evidence) { }
+                         boolean selected, boolean onManual) {
+        public Result(long id,String reference,String status,Long contract,boolean selected) { this(id,reference,status,contract,selected,false); }
+    }
     public record Page(Job job, long index, List<Result> rows) { }
+    public record ManualResult(long selected,long queued) { }
+    public ManualResult manualResult(DemoUser user,String id) {
+        authorize(user);return tx(true,c -> {job(c,user,id,false);var result=JdbcBulkManual.done(c,id);return result==null?null:new ManualResult(result.selected(),result.queued());});
+    }
+    public record Parameters(boolean includeManual, Query filter) { }
+    public record Metadata(String id,LocalDate from,LocalDate to,boolean includeProcessed,Parameters parameters,
+                           java.time.LocalDateTime started) { }
+    public record Counts(long safe,long review,long absent,long skipped,long manual) {
+        public long manualEligible() { return safe+review+absent; }
+    }
+    private static final tools.jackson.databind.json.JsonMapper JSON=tools.jackson.databind.json.JsonMapper.builder().build();
+    static boolean integrated(Connection c) throws SQLException {
+        try(var q=c.createStatement();var r=q.executeQuery("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bulk_preview_job' AND COLUMN_NAME='parameters_json'")) { return r.next()&&r.getInt(1)==1; }
+    }
+    public boolean integrated() { return tx(true,JdbcBulkPreview::integrated); }
+    public String startMatching(DemoUser user,LocalDate from,LocalDate to,boolean processed,boolean manual,Query filter) {
+        long started = BulkPhaseTiming.now();
+        if(!integrated()) throw new IllegalStateException("Массовая обработка недоступна: хранилище заданий не подготовлено. Обратитесь к администратору.");
+        String id = start(user,from,to,processed,filter,new Parameters(manual,filter),false);
+        BulkPhaseTiming.mark("preview-start",id,started);
+        return id;
+    }
+    public record HistoryState(String executionStatus,long applied,Long queued) { }
+    public record HistoryPage(List<Metadata> rows,int total,int page,java.util.Map<String,HistoryState> states) { }
+    public HistoryPage history(DemoUser user,int requested) {
+        authorize(user);
+        return tx(true,c -> {
+            int total;
+            try(var q=JdbcDemoRegistry.prepare(c,"SELECT COUNT(*) FROM bulk_preview_job WHERE initiator=?",List.of(user.email()));var r=q.executeQuery()){if(!r.next())throw new SQLException("Не удалось прочитать историю.");total=Math.toIntExact(r.getLong(1));}
+            int page=Math.min(Math.max(0,requested),Math.max(0,Math.ceilDiv(total,10)-1));
+            boolean modern=integrated(c);var rows=new ArrayList<Metadata>();var states=new java.util.HashMap<String,HistoryState>();
+            String query="SELECT j.id,j.from_date,j.to_date,j.include_processed,j.started_at,"+(modern?"j.parameters_json":"NULL")+",e.status,e.applied,"+(modern?"m.queued_count":"NULL")+" FROM bulk_preview_job j LEFT JOIN bulk_execution e ON e.job_id=j.id "+(modern?"LEFT JOIN bulk_manual_execution m ON m.job_id=j.id ":"")+"WHERE j.initiator=? ORDER BY j.started_at DESC,j.id LIMIT 10 OFFSET ?";
+            try(var q=JdbcDemoRegistry.prepare(c,query,List.of(user.email(),page*10L));var r=q.executeQuery()) {
+                while(r.next()){var meta=historyMetadata(r);rows.add(meta);states.put(meta.id(),new HistoryState(r.getString(7),r.getLong(8),r.getObject(9,Long.class)));}
+            }
+            return new HistoryPage(List.copyOf(rows),total,page,java.util.Map.copyOf(states));
+        });
+    }
+    private static Metadata historyMetadata(java.sql.ResultSet r) throws SQLException {
+        Parameters settings=r.getString(6)==null?new Parameters(true,null):JSON.readValue(r.getString(6),Parameters.class);
+        return new Metadata(r.getString(1),r.getObject(2,LocalDate.class),r.getObject(3,LocalDate.class),r.getBoolean(4),settings,r.getObject(5,java.time.LocalDateTime.class));
+    }
+    public List<Metadata> recentMetadata(DemoUser user) {
+        authorize(user);return tx(true,c -> {
+            boolean modern=integrated(c);var result=new ArrayList<Metadata>();
+            try(var q=JdbcDemoRegistry.prepare(c,"SELECT id,from_date,to_date,include_processed,started_at,"+(modern?"parameters_json":"NULL")+" FROM bulk_preview_job WHERE initiator=? ORDER BY started_at DESC,id LIMIT 20",List.of(user.email()));var r=q.executeQuery()) {
+                while(r.next())result.add(historyMetadata(r));
+            }
+            return List.copyOf(result);
+        });
+    }
+    public Metadata metadata(DemoUser user,String id) {
+        authorize(user);
+        return tx(true,c -> {
+            job(c,user,id,false);
+            boolean modern=integrated(c);
+            try(var q=JdbcDemoRegistry.prepare(c,"SELECT from_date,to_date,include_processed,started_at,"+(modern?"parameters_json":"NULL")+" FROM bulk_preview_job WHERE id=? AND initiator=?",List.of(id,user.email()));var r=q.executeQuery()) {
+                if(!r.next())throw new IllegalArgumentException("Задание не найдено.");
+                Parameters settings=r.getString(5)==null?new Parameters(true,null):JSON.readValue(r.getString(5),Parameters.class);
+                return new Metadata(id,r.getObject(1,LocalDate.class),r.getObject(2,LocalDate.class),r.getBoolean(3),settings,r.getObject(4,java.time.LocalDateTime.class));
+            }
+        });
+    }
+    public Counts counts(DemoUser user,String id,boolean selectedOnly) {
+        authorize(user);
+        return tx(true,c -> {
+            var j=job(c,user,id,false);boolean modern=integrated(c)&&j.summary().manual()>0;
+            String queued=modern?"on_manual":"FALSE";
+            String choice=selectedOnly?" AND (CASE WHEN override_epoch=? THEN override_value ELSE ? END)":"";
+            var args=new ArrayList<Object>(List.of(id));if(selectedOnly){args.add(j.epoch());args.add(j.all());}
+            long safe=0,review=0,absent=0,skipped=0,manual=0;
+            try(var q=JdbcDemoRegistry.prepare(c,"SELECT decision_status,"+queued+",COUNT(*) FROM bulk_preview_row WHERE job_id=?"+choice+" GROUP BY decision_status"+(modern?",on_manual":""),args);var r=q.executeQuery()) {
+                while(r.next()) { long n=r.getLong(3);if(r.getBoolean(2))manual+=n;else switch(r.getString(1)){case "SAFE" -> safe+=n;case "REVIEW" -> review+=n;case "NO_CONTRACT" -> absent+=n;case "SKIPPED" -> skipped+=n;default -> throw new SQLException("Неизвестное состояние решения.");} }
+            }
+            return new Counts(safe,review,absent,skipped,manual);
+        });
+    }
+
 
     JdbcBulkPreview(DataSource source) {
         this.source = source;
@@ -73,6 +159,12 @@ public final class JdbcBulkPreview {
     }
 
     private String start(DemoUser user, LocalDate from, LocalDate to, boolean includeProcessed, Query filter) {
+        return start(user,from,to,includeProcessed,filter,new Parameters(true,filter));
+    }
+    private String start(DemoUser user, LocalDate from, LocalDate to, boolean includeProcessed, Query filter,Parameters parameters) {
+        return start(user,from,to,includeProcessed,filter,parameters,true);
+    }
+    private String start(DemoUser user, LocalDate from, LocalDate to, boolean includeProcessed, Query filter,Parameters parameters,boolean initiallySelected) {
         authorize(user);
         if (from == null || to == null || JdbcDemoRegistry.outsideCatalog(from, to)
                 || from.isBefore(JdbcDemoRegistry.MIN_DATE) || to.isAfter(JdbcDemoRegistry.MAX_DATE))
@@ -86,11 +178,12 @@ public final class JdbcBulkPreview {
                         INSERT INTO bulk_preview_job(id,initiator,from_date,to_date,include_processed,status)
                         VALUES (?,?,?,?,?,'PREPARING')
                         """, id,user.email(),from,to,includeProcessed);
+                if(integrated(c)) change(c,"UPDATE bulk_preview_job SET parameters_json=?,select_all=? WHERE id=?",JSON.writeValueAsString(parameters),initiallySelected,id);
                 return null;
             });
             Thread.ofVirtual().name("bulk-preview-" + id).start(() -> {
                 try {
-                    prepare(id, from, to, includeProcessed, filter);
+                    prepare(id, from, to, includeProcessed, filter,parameters,!initiallySelected);
                 } catch (RuntimeException failure) {
                     // A lost writer connection can leave PREPARING. The owner can abandon it
                     // once its heartbeat expires, without affecting any business data.
@@ -108,7 +201,7 @@ public final class JdbcBulkPreview {
         }
     }
 
-    private void prepare(String id, LocalDate from, LocalDate to, boolean includeProcessed, Query filter) {
+    private void prepare(String id, LocalDate from, LocalDate to, boolean includeProcessed, Query filter,Parameters parameters,boolean restrictLoaded) {
         connection(false, writer -> tx(true, reader -> {
             Long revision = JdbcBulkExecution.installed(reader) ? JdbcBulkExecution.revision(reader,false) : null;
             var matches = java.util.Map.<String, Match>of();
@@ -116,7 +209,9 @@ public final class JdbcBulkPreview {
                 var employee = JdbcBulkExecution.employee(reader, false);
                 if (employee != null) matches = employee.matches();
             }
-            try (var matcher = matcher()) {
+            var employee=integrated(reader)?JdbcBulkExecution.employee(reader,false):null;
+            var queued=employee==null?java.util.Set.<String>of():employee.manualQueue();
+            try (var matcher = new JdbcBulkMatcher(source, previewWorkers)) {
                 Long cursor = null;
                 while (true) {
                     List<Long> ids;
@@ -130,13 +225,17 @@ public final class JdbcBulkPreview {
                     }
                     if (cursor == null) break;
                     var batch = new ArrayList<Prepared>(chunk);
-                    var loaded = JdbcDemoOperationLoader.byIds(reader, ids);
+                    var loaded = JdbcDemoOperationLoader.byIds(reader, ids).stream()
+                            .filter(row -> parameters.includeManual()||!queued.contains(row.reference()))
+                            .filter(row -> filter==null||includeProcessed||!restrictLoaded||(row.operation().linkedContractId()==null&&"LOADED".equals(row.operation().status())))
+                            .toList();
                     var decisions = matcher.match(reader, loaded.stream().map(row -> row.operation().id()).toList(), revision);
                     for (int i = 0; i < loaded.size(); i++) {
                         var row = loaded.get(i);
                         var decision = decisions.get(i);
                         batch.add(new Prepared(row.operation().id(), row.reference(), JdbcDemoOperationLoader.version(row),
-                                decision.status(), decision.proposedContractId(), decisionEvidence(decision)));
+                                decision.status(), decision.proposedContractId(), StoredDecisionEvidence.pack(decisionEvidence(decision),
+                                        DecisionSnapshot.capture(decision,row.operation().purpose())),queued.contains(row.reference())));
                     }
                     if (!append(writer, id, batch)) return null;
                 }
@@ -158,10 +257,10 @@ public final class JdbcBulkPreview {
         }));
     }
 
-    private record Prepared(long id, String reference, String version, Status status, Long contract, String evidence) { }
+    private record Prepared(long id, String reference, String version, Status status, Long contract, String evidence, boolean onManual) { }
 
     static String decisionEvidence(ru.urfu.alphamatcher.experiment.MatchingModel.Decision decision) {
-        return decision + "\n" + decision.features().mentions();
+        return "ENGINE:" + ru.urfu.alphamatcher.experiment.EngineBuild.VERSION + "\n" + decision + "\n" + decision.features().mentions();
     }
 
     private List<Long> next(Connection c, LocalDate from, LocalDate to, boolean all, Long cursor)
@@ -187,17 +286,19 @@ public final class JdbcBulkPreview {
 
     private boolean append(Connection writer, String id, List<Prepared> rows) throws SQLException {
         return write(writer, c -> {
+            boolean modern=integrated(c);
             if (change(c, """
-                    UPDATE bulk_preview_job SET inspected=inspected+?, selected_count=selected_count+?,
+                    UPDATE bulk_preview_job SET inspected=inspected+?, selected_count=selected_count+IF(select_all,?,0),
                     safe_count=safe_count+?, review_count=review_count+?, absent_count=absent_count+?,
                     skipped_count=skipped_count+?, heartbeat_at=CURRENT_TIMESTAMP(6)
                     WHERE id=? AND status='PREPARING'
                     """, rows.size(),rows.size(),count(rows,Status.SAFE),count(rows,Status.REVIEW),
                     count(rows,Status.NO_CONTRACT),count(rows,Status.SKIPPED),id) != 1) return false;
+            if(modern)change(c,"UPDATE bulk_preview_job SET manual_count=manual_count+? WHERE id=?",rows.stream().filter(Prepared::onManual).count(),id);
             try (var q = c.prepareStatement("""
                     INSERT INTO bulk_preview_row(job_id,operation_id,operation_reference,source_version,
-                    decision_status,proposed_contract,decision) VALUES (?,?,?,?,?,?,?)
-                    """)) {
+                    decision_status,proposed_contract,decision
+                    """+(modern?",on_manual) VALUES (?,?,?,?,?,?,?,?)":") VALUES (?,?,?,?,?,?,?)"))) {
                 for (var row : rows) {
                     q.setString(1,id);
                     q.setLong(2,row.id());
@@ -206,6 +307,7 @@ public final class JdbcBulkPreview {
                     q.setString(5,row.status().name());
                     q.setObject(6,row.contract());
                     q.setString(7,encodeEvidence(row.evidence()));
+                    if(modern)q.setBoolean(8,row.onManual());
                     q.addBatch();
                 }
                 q.executeBatch();
@@ -219,6 +321,8 @@ public final class JdbcBulkPreview {
     }
 
     private static String encodeEvidence(String text) throws SQLException {
+        if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 16*1024*1024)
+            throw new SQLException("Диагностика превысила допустимый размер.");
         try {
             var bytes=new java.io.ByteArrayOutputStream();
             try (var gzip=new java.util.zip.GZIPOutputStream(bytes)) {
@@ -231,6 +335,10 @@ public final class JdbcBulkPreview {
     }
 
     static String decodeEvidence(String stored) throws SQLException {
+        return StoredDecisionEvidence.audit(expandEvidence(stored));
+    }
+
+    static String expandEvidence(String stored) throws SQLException {
         if (!stored.startsWith("gzip1:")) return stored;
         int limit=16*1024*1024;
         try (var gzip=new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(
@@ -268,19 +376,45 @@ public final class JdbcBulkPreview {
 
     public Page page(DemoUser user, String id, long requested) {
         authorize(user);
-        return tx(true, c -> {
+        Page page = tx(true, c -> {
             var stored = job(c,user,id,false);
             long index = Math.min(Math.max(0,requested),Math.max(0,Math.ceilDiv(stored.summary().inspected(),VIEW_PAGE)-1));
+            boolean modern=integrated(c);
             try (var q = JdbcDemoRegistry.prepare(c, """
-                    SELECT operation_id,operation_reference,decision_status,proposed_contract,
-                           CASE WHEN override_epoch=? THEN override_value ELSE ? END,decision
-                    FROM bulk_preview_row WHERE job_id=? ORDER BY operation_id LIMIT ? OFFSET ?
-                    """,List.of(stored.epoch(),stored.all(),id,VIEW_PAGE,index*VIEW_PAGE));
+                    SELECT p.operation_id,p.operation_reference,p.decision_status,p.proposed_contract,
+                           CASE WHEN p.override_epoch=? THEN p.override_value ELSE ? END,
+                    """+(modern?"p.on_manual":"FALSE")+" "+"""
+                    FROM (SELECT operation_id FROM bulk_preview_row FORCE INDEX (ix_bulk_preview_paging)
+                          WHERE job_id=? ORDER BY operation_id LIMIT ? OFFSET ?) page_ids
+                    JOIN bulk_preview_row p ON p.job_id=? AND p.operation_id=page_ids.operation_id
+                    ORDER BY page_ids.operation_id
+                    """,List.of(stored.epoch(),stored.all(),id,VIEW_PAGE,index*VIEW_PAGE,id));
                  var rows=q.executeQuery()) {
                 var results=new ArrayList<Result>(VIEW_PAGE);
                 while (rows.next()) results.add(new Result(rows.getLong(1),rows.getString(2),rows.getString(3),
-                        rows.getObject(4,Long.class),rows.getBoolean(5),decodeEvidence(rows.getString(6))));
+                        rows.getObject(4,Long.class),rows.getBoolean(5),rows.getBoolean(6)));
                 return new Page(stored.summary(),index,List.copyOf(results));
+            }
+        });
+        if ("READY".equals(page.job().status())) BulkPhaseTiming.mark("ready-observed",id,BulkPhaseTiming.now());
+        return page;
+    }
+
+    public record Detail(DecisionSnapshot snapshot, String audit) { }
+
+    /** Reads one saved row only: no operation hydration or new matching. */
+    public Detail detail(DemoUser user,String id,long operation) {
+        authorize(user);
+        return tx(true,c -> {
+            job(c,user,id,false);
+            try(var q=JdbcDemoRegistry.prepare(c,"""
+                    SELECT decision_status,proposed_contract,decision FROM bulk_preview_row
+                    WHERE job_id=? AND operation_id=?
+                    """,List.of(id,operation)); var rows=q.executeQuery()) {
+                if(!rows.next()) throw new IllegalArgumentException("Операция отсутствует в задании.");
+                String stored=expandEvidence(rows.getString(3));
+                return new Detail(StoredDecisionEvidence.snapshot(stored,operation,rows.getString(1),
+                        rows.getObject(2,Long.class)),StoredDecisionEvidence.audit(stored));
             }
         });
     }
@@ -299,28 +433,29 @@ public final class JdbcBulkPreview {
         });
     }
 
-    public void select(DemoUser user, String id, long operation, boolean selected) {
-        authorize(user);
-        tx(false, c -> {
-            var stored=job(c,user,id,true);
-            ready(stored);
-            JdbcBulkExecution.requireEditable(c,id);
-            boolean previous;
-            try (var q=JdbcDemoRegistry.prepare(c, """
-                    SELECT CASE WHEN override_epoch=? THEN override_value ELSE ? END
-                    FROM bulk_preview_row WHERE job_id=? AND operation_id=?
-                    """,List.of(stored.epoch(),stored.all(),id,operation)); var rows=q.executeQuery()) {
-                if (!rows.next()) throw new IllegalArgumentException("Операция отсутствует в задании.");
-                previous=rows.getBoolean(1);
-            }
-            if (previous!=selected) {
-                change(c,"UPDATE bulk_preview_row SET override_epoch=?,override_value=? WHERE job_id=? AND operation_id=?",
-                        stored.epoch(),selected,id,operation);
-                change(c,"UPDATE bulk_preview_job SET selected_count=selected_count+? WHERE id=?",selected?1:-1,id);
-                JdbcBulkExecution.changedSelection(c,id);
-            }
+    public void select(DemoUser user,String id,long operation,boolean selected) {
+        authorize(user);tx(false,c -> {var stored=job(c,user,id,true);ready(stored);JdbcBulkExecution.requireEditable(c,id);select(c,stored,id,operation,selected);return null;});
+    }
+    public void selectPage(DemoUser user,String id,long requested,boolean selected) {
+        authorize(user);tx(false,c -> {
+            var stored=job(c,user,id,true);ready(stored);JdbcBulkExecution.requireEditable(c,id);
+            long index=Math.min(Math.max(0,requested),Math.max(0,Math.ceilDiv(stored.summary().inspected(),VIEW_PAGE)-1));
+            var ids=new ArrayList<Long>();
+            try(var q=JdbcDemoRegistry.prepare(c,"SELECT operation_id FROM bulk_preview_row FORCE INDEX(ix_bulk_preview_paging) WHERE job_id=? ORDER BY operation_id LIMIT 10 OFFSET ?",List.of(id,index*VIEW_PAGE));var r=q.executeQuery()){while(r.next())ids.add(r.getLong(1));}
+            for(long operation:ids)select(c,stored,id,operation,selected);
             return null;
         });
+    }
+    private void select(Connection c,Stored stored,String id,long operation,boolean selected) throws SQLException {
+        boolean previous;
+        try(var q=JdbcDemoRegistry.prepare(c,"SELECT CASE WHEN override_epoch=? THEN override_value ELSE ? END FROM bulk_preview_row WHERE job_id=? AND operation_id=?",List.of(stored.epoch(),stored.all(),id,operation));var rows=q.executeQuery()) {
+            if(!rows.next())throw new IllegalArgumentException("Операция отсутствует в задании.");previous=rows.getBoolean(1);
+        }
+        if(previous!=selected) {
+            change(c,"UPDATE bulk_preview_row SET override_epoch=?,override_value=? WHERE job_id=? AND operation_id=?",stored.epoch(),selected,id,operation);
+            change(c,"UPDATE bulk_preview_job SET selected_count=selected_count+? WHERE id=?",selected?1:-1,id);
+            JdbcBulkExecution.changedSelection(c,id);
+        }
     }
 
     public void cancel(DemoUser user,String id) {
@@ -347,14 +482,15 @@ public final class JdbcBulkPreview {
 
     private static Stored job(Connection c,DemoUser user,String id,boolean lock) throws SQLException {
         String token=JdbcBulkExecution.installed(c)?"choice_revision":"0";
+        String manual=integrated(c)?"manual_count":"0";
         try (var q=JdbcDemoRegistry.prepare(c, """
                 SELECT status,inspected,selected_count,safe_count,review_count,absent_count,skipped_count,
                        reason,selection_epoch,select_all,
-                """+token+" FROM bulk_preview_job WHERE id=? AND initiator=?"+(lock?" FOR UPDATE":""),
+                """+token+","+manual+" FROM bulk_preview_job WHERE id=? AND initiator=?"+(lock?" FOR UPDATE":""),
                 List.of(id,user.email())); var rows=q.executeQuery()) {
             if (!rows.next()) throw new IllegalArgumentException("Задание не найдено.");
             return new Stored(new Job(id,rows.getString(1),rows.getLong(2),rows.getLong(3),
-                    rows.getLong(4),rows.getLong(5),rows.getLong(6),rows.getLong(7),rows.getString(8),rows.getLong(11)),
+                    rows.getLong(4),rows.getLong(5),rows.getLong(6),rows.getLong(7),rows.getString(8),rows.getLong(11),rows.getLong(12)),
                     rows.getLong(9),rows.getBoolean(10));
         }
     }
@@ -378,7 +514,7 @@ public final class JdbcBulkPreview {
             c.setAutoCommit(false);
             return action.run(c);
         } catch (SQLException error) {
-            throw new IllegalStateException("Не удалось сохранить или прочитать задание MySQL.",error);
+            throw new IllegalStateException("Не удалось сохранить или прочитать задание в базе данных.",error);
         }
     }
 

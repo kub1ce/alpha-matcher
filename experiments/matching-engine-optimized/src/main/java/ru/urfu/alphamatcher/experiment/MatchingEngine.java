@@ -126,55 +126,57 @@ public final class MatchingEngine {
     static Decision evaluate(Operation operation, PurposeParser.Features features, CandidateSearch.Result search) {
         List<Candidate> candidates=search.candidates().stream().distinct().toList();
         List<Check> checks = new ArrayList<>();
+        var roleEvidence=FinancialDiagnostics.roles(operation,features,search);
+        boolean roleEvidenceComplete=roleEvidence.stream().filter(e->e.code().equals("ROLE_CONFIRMATION")&&e.impact()==DiagnosticFinding.Impact.REQUIRED).allMatch(e->e.state()==DiagnosticFinding.State.PASS);
         boolean eligible = operation.linkedContractId() == null && "LOADED".equals(operation.status());
         checks.add(new Check("OPERATION_ELIGIBLE", eligible, eligible ? "Операция загружена и не привязана"
                 : "Операция уже привязана или имеет статус " + operation.status()));
-        if (!eligible) return result(operation, Status.SKIPPED, features, search, checks);
+        if (!eligible) return result(operation, Status.SKIPPED, features, search, checks,roleEvidence);
         boolean analysisComplete=features.contractAnalysis()==PurposeParser.Completeness.COMPLETE;
-        checks.add(new Check("CONTRACT_ANALYSIS_COMPLETE",analysisComplete,"Explicit reference analysis: "+features.contractAnalysis()+(analysisComplete?"":"; "+features.issues().stream().filter(i->i.startsWith("UNSUPPORTED_CONTRACT")||i.startsWith("MATCH_LIMIT")||i.startsWith("TIME_LIMIT")).toList())));
-        if(!analysisComplete)return result(operation,Status.REVIEW,features,search,checks);
+        checks.add(new Check("CONTRACT_ANALYSIS_COMPLETE",analysisComplete,"Разбор явных договорных ссылок: "+features.contractAnalysis()+(analysisComplete?"":"; "+features.issues().stream().filter(i->i.startsWith("UNSUPPORTED_CONTRACT")||i.startsWith("MATCH_LIMIT")||i.startsWith("TIME_LIMIT")).toList())));
+        if(!analysisComplete)return result(operation,Status.REVIEW,features,search,checks,roleEvidence);
         // Unresolved name observations are retained and denied by the identity guard below,
         // including the absence-proof branch. They are not silently converted to absent names.
         boolean validInput = operation.activeStatus() && features.invalidInns().isEmpty()
                 && features.issues().stream().allMatch(PurposeParser::identityIssue);
         checks.add(new Check("INPUT_VALID", validInput, validInput ? "Извлечённые значения имеют допустимый формат"
                 : "Есть некорректные ИНН, неподдерживаемые значения или неактивный статус"));
-        if (!validInput) return result(operation, Status.REVIEW, features, search, checks);
+        if (!validInput) return result(operation, Status.REVIEW, features, search, checks,roleEvidence);
         boolean operationPartiesValid = List.of("PAYER", "RECIPIENT").stream()
                 .allMatch(role -> operation.parties().containsKey(role) && operation.parties().get(role).consistent());
         checks.add(new Check("OPERATION_PARTIES", operationPartiesValid, operationPartiesValid
                 ? "Обе роли операции имеют согласованные корректные ИНН"
                 : "Данные участников операции отсутствуют или противоречивы"));
-        if (!operationPartiesValid) return result(operation, Status.REVIEW, features, search, checks);
+        if (!operationPartiesValid) return result(operation, Status.REVIEW, features, search, checks,roleEvidence);
         boolean thirdPartyAbsent = !features.thirdParty();
         checks.add(new Check("NO_THIRD_PARTY", thirdPartyAbsent, thirdPartyAbsent
                 ? "Поддерживаемые текстовые признаки платежа за третье лицо не найдены"
                 : "Есть признак платежа за третье лицо; требуется ручная проверка"));
-        if (!thirdPartyAbsent) return result(operation, Status.REVIEW, features, search, checks);
+        if (!thirdPartyAbsent) return result(operation, Status.REVIEW, features, search, checks,roleEvidence);
+        checks.add(new Check("SEARCH_KEYS",features.hasSearchKeys(),features.hasSearchKeys()?"Есть поддерживаемые ключи поиска":"Недостаточно поддерживаемых идентификаторов для поиска"));
         if (!features.hasSearchKeys()) {
-            checks.add(new Check("SEARCH_KEYS", false, "Недостаточно поддерживаемых идентификаторов для поиска"));
-            return result(operation, Status.REVIEW, features, search, checks);
+            return result(operation, Status.REVIEW, features, search, checks,roleEvidence);
         }
         boolean coverage=CandidateSearch.complete(features,search.evidence());
-        checks.add(new Check("CANDIDATE_SEARCH_COMPLETE",coverage,"Search coverage: "+search.evidence()));
-        if(!coverage)return result(operation,Status.REVIEW,features,search,checks);
+        checks.add(new Check("CANDIDATE_SEARCH_COMPLETE",coverage,"Покрытие поиска: "+search.evidence()));
+        if(!coverage)return result(operation,Status.REVIEW,features,search,checks,roleEvidence);
         boolean consistentRows=candidates.stream().map(Candidate::id).distinct().count()==candidates.size();
-        checks.add(new Check("CANDIDATE_ROWS_CONSISTENT",consistentRows,"One coherent hydrated record per contract_id"));
-        if(!consistentRows)return result(operation,Status.REVIEW,features,search,checks);
+        checks.add(new Check("CANDIDATE_ROWS_CONSISTENT",consistentRows,"Одна согласованная запись кандидата для каждого contract_id"));
+        if(!consistentRows)return result(operation,Status.REVIEW,features,search,checks,roleEvidence);
         checks.add(new Check("CANDIDATES_FOUND", !candidates.isEmpty(), "Договоров-кандидатов: " + candidates.size()));
         if (candidates.isEmpty()) {
             var operationInns=operation.parties().values().stream().map(Party::effectiveInn).collect(java.util.stream.Collectors.toSet());
             boolean reliable=features.contractNumbers().size()<=1 && (!features.contractNumbers().isEmpty()||!features.inns().isEmpty())
                     && operationInns.containsAll(features.inns()) && namesAgree(features,operation)
-                    && organizationsAgree(features,operation) && rolesAgree(features,operation,null);
+                    && organizationsAgree(features,operation) && rolesAgree(features,operation,null) && roleEvidenceComplete;
             checks.add(new Check("ABSENCE_EVIDENCE_COMPLETE",reliable,reliable?"Надёжные ключи не дали договоров":"Отсутствие кандидатов при слабых или противоречивых признаках не доказывает отсутствие договора"));
-            return result(operation,reliable?Status.NO_CONTRACT:Status.REVIEW,features,search,checks);
+            return result(operation,reliable?Status.NO_CONTRACT:Status.REVIEW,features,search,checks,roleEvidence);
         }
         boolean unique = candidates.size() == 1 && !features.contractReferences().isEmpty()
                 && features.acceptsContractNumber(candidates.getFirst().number());
         checks.add(new Check("EXPLICIT_UNIQUE_CONTRACT", unique,
                 unique ? "Один явный номер и один договор" : "Нет единственного явно указанного договора"));
-        if (!unique) return result(operation, Status.REVIEW, features, search, checks);
+        if (!unique) return result(operation, Status.REVIEW, features, search, checks,roleEvidence);
         Candidate candidate = candidates.getFirst();
         boolean exactNumber = features.acceptsContractNumber(candidate.number());
         checks.add(new Check("CONTRACT_NUMBER", exactNumber, "Сравнение с наблюдаемыми вариантами границы номера: " + features.contractReferences()));
@@ -203,13 +205,14 @@ public final class MatchingEngine {
                 ? "Извлечённые организации не противоречат участникам" : "Организация из назначения не подтверждена участниками"));
         boolean rolesConsistent=rolesAgree(features,operation,candidate);
         checks.add(new Check("ROLE_CLAIMS",rolesConsistent,rolesConsistent?"Явные роли в назначении согласованы":"Реквизит указан в другой роли или роль не подтверждена"));
+        checks.add(new Check("PARTICIPANT_ROLE_EVIDENCE",roleEvidenceComplete,roleEvidenceComplete?"Существенные утверждения ролей подтверждены либо отсутствуют":"Существенная роль участника неоднозначна или противоречит данным договора"));
         Party beneficiary = candidate.parties().get("BENEFICIARY");
         boolean beneficiaryClear = beneficiary == null || sameIdentity(operation.parties().get("PAYER"), beneficiary);
         checks.add(new Check("BENEFICIARY", beneficiaryClear, beneficiaryClear
                 ? "Отдельный от плательщика выгодоприобретатель не выявлен"
                 : "Выгодоприобретатель отличается от плательщика или не подтверждён; нужна ручная проверка"));
-        return result(operation, exactNumber && sameParties && purposeConsistent && beneficiaryClear && namesConsistent && organizationsConsistent && rolesConsistent
-                ? Status.SAFE : Status.REVIEW, features, search, checks);
+        return result(operation, exactNumber && sameParties && purposeConsistent && beneficiaryClear && namesConsistent && organizationsConsistent && rolesConsistent && roleEvidenceComplete
+                ? Status.SAFE : Status.REVIEW, features, search, checks,roleEvidence);
     }
 
     private static boolean namesAgree(PurposeParser.Features features,Operation operation) {
@@ -233,7 +236,7 @@ public final class MatchingEngine {
         });
     }
 
-    private static boolean sameIdentity(Party actual, Party expected) {
+    static boolean sameIdentity(Party actual, Party expected) {
         return sameIdentifiers(actual, expected) && namesDoNotConflict(actual, expected);
     }
 
@@ -252,9 +255,9 @@ public final class MatchingEngine {
     }
 
     private static Decision result(Operation operation, Status status, PurposeParser.Features features,
-                                   CandidateSearch.Result search, List<Check> checks) {
+                                   CandidateSearch.Result search, List<Check> checks,List<DiagnosticFinding> roleEvidence) {
         var candidates=search.candidates();
         return new Decision(operation.id(), status, status == Status.SAFE ? candidates.getFirst().id() : null,
-                candidates.stream().map(Candidate::id).distinct().toList(), features, checks,search.evidence());
+                candidates.stream().map(Candidate::id).distinct().toList(), features, checks,search.evidence(),FinancialDiagnostics.decision(operation,features,search,checks,status,roleEvidence));
     }
 }

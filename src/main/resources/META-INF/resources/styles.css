@@ -978,3 +978,18 @@ html:not([theme~="dark"]) :is(vaadin-text-field,vaadin-text-area,vaadin-password
 html[theme~="dark"] :is(.report-id-link,.report-text-link) { color:#ff6875; }
 
 html[theme~="dark"] .registry-sort:is([data-sort-state="asc"],[data-sort-state="desc"]) .sort-svg { color:#ff6875; }
+
+/* Shared evidence presentation: parser, individual decision and lazy saved bulk detail. */
+.parsing-output { grid-template-columns: minmax(0, 1fr); }
+.analysis-view { display: grid; gap: 16px; min-width: 0; width: 100%; }
+.analysis-section { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; min-width: 0; }
+.analysis-line, .analysis-technical { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.analysis-item { margin-top: 12px; padding: 12px; border-left: 3px solid var(--control-border); background: var(--surface-soft); }
+.analysis-state-fail, .analysis-state-unknown, .analysis-state-not_run { border-left-color: var(--accent-text); }
+.analysis-warning { color: var(--ink); font-weight: 600; }
+.analysis-view vaadin-details { min-width: 0; }
+.analysis-section > span, .analysis-item > span, .analysis-technical > span { display: block; margin-top: 4px; }
+.bulk-evidence-results > span { display: block; overflow-wrap: anywhere; margin-top: 4px; }
+.bulk-evidence-results > .bulk-execution-status { font-weight: 600; margin-top: 12px; }
+
+.matching-saved-detail { padding: 0 16px 12px; border-bottom: 1px solid var(--subtle-line); }

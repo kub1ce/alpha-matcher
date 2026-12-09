@@ -49,7 +49,7 @@ public class DemoMatchingService {
         if (from == null || to == null || from.isAfter(to))
             throw new IllegalArgumentException("Укажите корректный период: начало не позже окончания");
         if (!data.hasMatchingSource())
-            throw new IllegalStateException("Полный анализ доступен в профиле jdbc-demo с изолированной MySQL.");
+            throw new IllegalStateException("Полный анализ недоступен: источник банковских данных не подключён. Доступен разбор текста без проверки договоров и участников по базе данных.");
         return data.readMatchingSnapshot(() -> previewInSnapshot(state, from, to, includeProcessed, includeManual));
     }
 

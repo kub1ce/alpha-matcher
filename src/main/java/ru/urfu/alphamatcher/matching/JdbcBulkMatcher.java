@@ -18,13 +18,21 @@ import ru.urfu.alphamatcher.experiment.PurposeParser;
 final class JdbcBulkMatcher implements AutoCloseable {
     private final List<Connection> readers = new ArrayList<>();
     private final ExecutorService executor;
+    private final DataSource source;
+    private final int workers;
 
     JdbcBulkMatcher(DataSource source, int workers) throws SQLException {
+        this.source = source;
+        this.workers = workers;
         if (workers == 1) {
             executor = null;
             return;
         }
         executor = Executors.newFixedThreadPool(workers, Thread.ofPlatform().name("bulk-jdbc-", 0).factory());
+    }
+
+    private void openReaders() throws SQLException {
+        if (!readers.isEmpty()) return;
         try {
             for (int i = 0; i < workers; i++) {
                 Connection reader = source.getConnection();
@@ -41,6 +49,7 @@ final class JdbcBulkMatcher implements AutoCloseable {
 
     List<Decision> match(Connection serial, List<Long> ids, Long revision) throws SQLException {
         if (executor == null || revision == null || ids.size() < 2) return match(serial, ids);
+        openReaders();
         int lanes = Math.min(ids.size(), readers.size());
         var tasks = new ArrayList<Callable<List<Decision>>>(lanes);
         for (int lane = 0; lane < lanes; lane++) {

@@ -13,14 +13,23 @@ public final class CandidateSearch {
                            List<String> boundParameters,String route,boolean queryFullyConsumed,Origin origin,String diagnostic) {
         public Evidence {requiredKeys=List.copyOf(requiredKeys);searchedKeys=List.copyOf(searchedKeys);boundParameters=List.copyOf(boundParameters);}
     }
-    public record Result(List<Candidate> candidates,Evidence evidence) {
+    public record ClientLookup(List<MatchingModel.Party> clients,Completeness completeness,List<String> searchedInns,Origin origin,String reason) {
+        public ClientLookup {clients=List.copyOf(clients);searchedInns=List.copyOf(searchedInns);}
+        static ClientLookup notRun(){return new ClientLookup(List.of(),Completeness.UNKNOWN,List.of(),Origin.UNKNOWN,"Поиск клиентов не выполнялся");}
+    }
+    public record Result(List<Candidate> candidates,Evidence evidence,ClientLookup clientLookup) {
+        public Result(List<Candidate> candidates,Evidence evidence){this(candidates,evidence,ClientLookup.notRun());}
         public Result {candidates=List.copyOf(candidates);}
+    }
+    static boolean nameBudgetComplete(PurposeParser.Features f) {
+        return f.names().stream().allMatch(n->n.morphology().complete())
+                &&f.names().stream().mapToInt(n->n.canonicalHypotheses().size()).sum()<=512;
     }
     public static String route(PurposeParser.Features f){return !f.contractNumbers().isEmpty()?"CONTRACT":"FALLBACK";}
     public static List<String> requiredKeys(PurposeParser.Features f) {
         if(!f.contractNumbers().isEmpty())return ContractNumbers.variants(f.contractSearchNumbers()).values().stream().map(n->"CONTRACT:"+n).toList();
         var keys=new LinkedHashSet<String>();f.inns().forEach(n->keys.add("INN:"+n));
-        f.names().forEach(n->keys.add("NAME:"+NameNormalizer.key(n.surface())));f.organizations().forEach(n->keys.add("ORG:"+n));return List.copyOf(keys);
+        f.names().forEach(n->n.canonicalHypotheses().forEach(h->keys.add("NAME:"+h)));f.organizations().forEach(n->keys.add("ORG:"+n));return List.copyOf(keys);
     }
     public static Result unknown(PurposeParser.Features f,List<Candidate> candidates,String diagnostic){
         return new Result(candidates,new Evidence(Completeness.UNKNOWN,requiredKeys(f),List.of(),List.of(),route(f),false,Origin.UNKNOWN,diagnostic));
@@ -35,7 +44,7 @@ public final class CandidateSearch {
                 && (f.contractNumbers().isEmpty() || e.boundParameters().equals(ContractNumbers.variants(f.contractSearchNumbers()).values()));
     }
     static boolean interpretationsComplete(PurposeParser.Features f){
-        return f.contractAnalysis()==Completeness.COMPLETE && f.contractReferences().stream().allMatch(r->r.completeness()==Completeness.COMPLETE)
+        return nameBudgetComplete(f) && f.contractAnalysis()==Completeness.COMPLETE && f.contractReferences().stream().allMatch(r->r.completeness()==Completeness.COMPLETE)
                 && PurposeParser.contractCompleteness(true,f.issues(),f.contractReferences(),f.contractNumbers())==Completeness.COMPLETE
                 && f.contractReferences().stream().allMatch(r->ContractBoundaries.readings(r.surface(),r.quoted()).complete()
                     && ContractBoundaries.readings(r.surface(),r.quoted()).values().equals(r.alternatives())

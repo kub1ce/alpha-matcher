@@ -32,7 +32,8 @@ final class ContractBoundaries {
         reasons.add(quoted?"Literal identifier inside balanced quotes":"Literal identifier characters, including terminal dots");
         boolean complete=supportedTail(text,end,quoted,surface)&&readings.complete();
         for(int cut=1;cut<values.size();cut++)reasons.add("Terminal punctuation boundary: "+cut+" dot(s) outside identifier; remainder retained literally");
-        return new ContractReference(surface,List.copyOf(values),quoted,List.copyOf(reasons),complete?Completeness.COMPLETE:Completeness.INCOMPLETE);
+        return new ContractReference(surface,List.copyOf(values),quoted,List.copyOf(reasons),
+                complete?Completeness.COMPLETE:Completeness.INCOMPLETE,start,end,MentionContexts.Context.UNKNOWN);
     }
     record Readings(List<String> values,boolean complete){ }
     static Readings readings(String surface,boolean quoted){
