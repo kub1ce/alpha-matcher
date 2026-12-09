@@ -16,8 +16,10 @@ import ru.urfu.alphamatcher.demo.DemoUser;
 @PageTitle("Главная - А.Выгодоприобретатель")
 public class HomeView extends Div {
     private final Span greetingTitle = UiParts.text("greeting-title", "");
+    private final DemoDataService data;
 
     public HomeView(DemoDataService data) {
+        this.data=data;
         setClassName("dashboard app-page");
         DemoStateUpdates.bind(this, data.state(), () -> refresh(data));
         refresh(data);
@@ -25,7 +27,7 @@ public class HomeView extends Div {
 
     private void refresh(DemoDataService data) {
         removeAll();
-        refreshRole();
+        refreshGreeting();
         var recent = data.operations();
         var operationState = data.state();
         int manualCount = operationState.queueReasons().size();
@@ -39,7 +41,7 @@ public class HomeView extends Div {
                 UiParts.div("greeting-copy",
                         UiParts.text("eyebrow", "Управление операционной поддержкой корпоративного бизнеса  ·  " + currentDate),
                         greetingTitle,
-                        UiParts.text("muted", "Сводка обработки банковских операций и текущее состояние очереди договоров")),
+                        UiParts.text("muted", "Сводка обработки банковских операций и текущее состояние очереди ручного разбора")),
                 UiParts.div("greeting-actions",
                         UiParts.iconButton("app-action app-action--neutral", "Открыть операции", VaadinIcon.ARROW_RIGHT, true,
                                 () -> UI.getCurrent().navigate(OperationsView.class)),
@@ -50,7 +52,7 @@ public class HomeView extends Div {
         Div table = UiParts.div("panel operation-panel");
         table.add(UiParts.div("panel-heading",
                 UiParts.div("heading-copy",
-                        UiParts.text("panel-title", "Последние расчетные операции"),
+                        UiParts.text("panel-title", "Последние расчётные операции"),
                         UiParts.text("muted", period)),
                 UiParts.iconButton("text-link red-text", "Все операции", VaadinIcon.ARROW_RIGHT, true,
                         () -> UI.getCurrent().navigate(OperationsView.class))));
@@ -93,11 +95,12 @@ public class HomeView extends Div {
                 UiParts.iconText("side-panel-title", VaadinIcon.CLOCK, "Последние пакетные действия"),
                 UiParts.iconButton("text-link", "История", VaadinIcon.ARROW_RIGHT, true,
                         () -> go("runs"))));
-        if (data.runs().isEmpty()) runs.add(UiParts.text("muted run-item", "Подтверждённых пакетных действий пока нет."));
-        for (var run : data.runs().stream().limit(3).toList()) {
+        var recentRuns=data.recentRuns();
+        if (recentRuns.isEmpty()) runs.add(UiParts.text("muted run-item", "Подтверждённых пакетных действий пока нет."));
+        for (var run : recentRuns) {
             runs.add(UiParts.div("run-item",
                     UiParts.div("manual-line", UiParts.text("operation-id", run.id()),
-                            UiParts.text("muted small", run.date())),
+                            UiParts.text("muted small", java.time.LocalDateTime.parse(run.date()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")))),
                     UiParts.div("run-stats", UiParts.text("", "Выбрано: " + run.total()),
                             UiParts.text("success-text", "Привязано: " + run.matched()),
                             UiParts.text("brown-text", "Разбор: " + run.manual()))));
@@ -106,6 +109,9 @@ public class HomeView extends Div {
     }
 
     public void refreshRole() {
+        refresh(data);
+    }
+    private void refreshGreeting() {
         DemoUser user = DemoSession.user();
         greetingTitle.setText("Здравствуйте, " + (user == null ? "сотрудник" : user.firstName()) + "!");
     }

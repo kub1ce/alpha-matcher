@@ -40,7 +40,7 @@ public class DemoManualReviewService {
     }
 
     public List<String> reasons(DemoOperationState state) {
-        return data.manualItems(state).stream().map(item -> item.reason()).distinct().sorted().toList();
+        return data.manualReasons(state);
     }
 
     public int pendingCount(DemoOperationState state) {
@@ -48,6 +48,9 @@ public class DemoManualReviewService {
     }
 
     public Page search(String text, String reason, int requestedPage, int pageSize, DemoOperationState state) {
+        return data.manualPage(text,reason,requestedPage,pageSize,state);
+    }
+    public Page searchLocal(String text, String reason, int requestedPage, int pageSize, DemoOperationState state) {
         if (pageSize < 1) throw new IllegalArgumentException("Размер страницы должен быть положительным");
         String needle = DemoContractService.normalizedText(text);
         List<Operation> rows = state.queuedOperations().stream().filter(op -> state.isManualQueued(op.id()))
@@ -78,8 +81,14 @@ public class DemoManualReviewService {
     public List<DemoContractService.Hit> findContracts(String query, Operation operation, DemoOperationState state) {
         if (DemoContractService.normalizedText(query).isEmpty()) return List.of();
         var suggestions = candidates(operation, state);
-        return contracts.ranked(data.contracts().stream().filter(c -> !suggestions.contains(c))
-                .filter(c -> mayChoose(c, operation, state)), query, state).stream().limit(9).toList();
+        var result=new java.util.ArrayList<DemoContractService.Hit>();
+        for(int index=0;;index++) {
+            var page=contracts.search(new DemoContractService.Query(query,"",null,false),index,100,state);
+            for(var c:page.rows())if(!suggestions.contains(c)&&mayChoose(c,operation,state)) {
+                result.add(new DemoContractService.Hit(c,contracts.match(c,query,state)));if(result.size()==9)return List.copyOf(result);
+            }
+            if(index+1>=page.pages())return List.copyOf(result);
+        }
     }
 
     public boolean canSearchRegistry(Operation operation, DemoOperationState state) {

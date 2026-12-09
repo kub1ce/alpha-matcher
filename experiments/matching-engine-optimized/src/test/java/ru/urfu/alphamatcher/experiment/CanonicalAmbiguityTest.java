@@ -14,7 +14,7 @@ class CanonicalAmbiguityTest {
     void canonicalHypothesisNeverReplacesCompleteDbComparison(String source,String known,String wrong,boolean resolved) {
         var mention=NameNormalizer.resolve(source);
         assertEquals(source,mention.surface());assertFalse(mention.recognized());
-        assertEquals(NameNormalizer.key(resolved?known:source),mention.key());
+        assertTrue(mention.canonicalHypotheses().contains(NameNormalizer.key(known)));
         assertTrue(NameNormalizer.confirm(source,known).fullNameMatched());
         assertFalse(NameNormalizer.confirm(source,wrong).fullNameMatched());
         assertFalse(NameNormalizer.confirm(source,known.replace(known.substring(known.lastIndexOf(' ')+1),"Иванович")).fullNameMatched());
@@ -27,6 +27,7 @@ class CanonicalAmbiguityTest {
         "Серых Эвелины Юрьевны|Серых Эвелина Юрьевна|Серых Эвелины Юрьевна"})
     void indistinguishableForwardFormsRemainUnresolvedWithoutExternalLexicalKnowledge(String source,String one,String two) {
         assertTrue(NameNormalizer.matches(source,one));assertTrue(NameNormalizer.matches(source,two));
-        assertEquals(NameNormalizer.key(source),NameNormalizer.resolve(source).key());
+        var variants=NameNormalizer.resolve(source).canonicalHypotheses();
+        assertTrue(variants.contains(NameNormalizer.key(one)));assertTrue(variants.contains(NameNormalizer.key(two)));
     }
 }

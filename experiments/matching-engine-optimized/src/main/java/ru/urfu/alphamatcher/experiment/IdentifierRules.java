@@ -6,7 +6,7 @@ final class IdentifierRules {
     private static final Pattern INN=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}])(?:ИНН(?:ы)?|INN)(?: +(?:плательщика|получателя|выгодоприобретателя|бенефициара))? *[:№#=-]? *");
     private static final Pattern INN_SUFFIX=Pattern.compile("(?iu)ИНН(?:ы)? +(плательщика|получателя|выгодоприобретателя|бенефициара)");
     private static final Pattern DIGITS=Pattern.compile("[0-9][0-9 .-]{0,32}");
-    private static final Pattern CONTRACT=Pattern.compile("(?iu)(?<!\\p{L})(?:договор(?:а|у|ом|е|ы|ов|ам|ами|ах)?|дог\\.?|д-р(?:а|у)?|дг\\.?|contract)(?!\\p{L}) *(?:(?:один|единственный) *: *(?=[№#]))?(?:(?:(?:(?:процентного|беспроцентного|целевого|краткосрочного|долгосрочного|потребительского|коммерческого) +){1,2}займа|поручительства|залога|услуг|займа|поставки|аренды|страхования|обслуживания|купли-продажи|оказания +услуг) +(?=[№#]|N +))?(?:[:№#] *|N(?= +) *)*");
+    private static final Pattern CONTRACT=Pattern.compile("(?iu)(?<!\\p{L})(?:договор(?:а|у|ом|е|ы|ов|ам|ами|ах)?|контракт(?:а|у|ом|е|ы|ов|ам|ами|ах)?|дог\\.?|д-р(?:а|у)?|дг\\.?|contract)(?!\\p{L}) *(?:(?:один|единственный) *: *(?=[№#]))?(?:"+ContractHeaders.TYPE+" +(?=[№#]|N +))?(?:[:№#] *|N(?= +) *)*");
     private static final Pattern ITEM_MARKER=Pattern.compile("(?iu)(?:[№#]|N(?= +)) *");
     private static final Pattern NUMBER_LABEL=Pattern.compile("(?iu)(?:под +номером|с +номером|номер|number|no\\.?)(?!\\p{L}) *[:№#=-]? *");
     private static final Pattern UNCERTAIN_COORDINATOR=Pattern.compile("(?iu) +(?:or|или|либо)(?!\\p{L})");
@@ -14,6 +14,8 @@ final class IdentifierRules {
     private static final Pattern PAREN_FIELD=Pattern.compile("(?iu)(?:\\(|\\[) *(?:ИНН|INN|ФИО|ООО|ПАО|АО|ИП)(?!\\p{L})");
     private static final Pattern NUMBER=Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}./_-]{0,127}");
     private static final Pattern SEPARATOR=Pattern.compile("(?iu) *(?:[,;，；]+|/|(?:и|and)(?!\\p{L})) *");
+    private static final Pattern FUNCTION_WORD=Pattern.compile("(?iu)(?:не|ни|для|и|в|по|от|без|или|либо|к|с|из|о|об|а|но)");
+    private static final Pattern FRAMEWORK_PREFIX=Pattern.compile("рамочн(?:ому|ого|ым|ый|ом) +$");
     private static final Pattern ALPHABETIC=Pattern.compile("\\p{L}+(?:[/._-]\\p{L}+)*");
     private static final Pattern PLURAL=Pattern.compile("(?iu)договор(?:ы|ов|ам|ами|ах)(?!\\p{L})");
     private static final java.util.Set<String> NEXT_FIELD=java.util.Set.of("ИНН","INN","ФИО","ООО","ПАО","АО","ИП","БЕЗ","ПЕРИОД","ОСНОВАНИЕ","ПЛАТЁЖ","ПЛАТЕЖ","ПЛАТЕЛЬЩИК","ПОЛУЧАТЕЛЬ","БЕНЕФИЦИАР","ОТ","НА","ПО","ЗА","СУММА");
@@ -25,7 +27,7 @@ final class IdentifierRules {
                     +"; interpretations="+interpretations+"; explicit number label or quoted value required; a DB hit/INN is not intent proof";
         }
     }
-    private static final Pattern REFERENCE_DATE=Pattern.compile("(?iu) +от +([0-9]{2}\\.[0-9]{2}\\.[0-9]{4})(?=$|[ ,;])");
+    private static final Pattern REFERENCE_DATE=Pattern.compile("(?iu) +от +([0-9]{2}\\.[0-9]{2}\\.[0-9]{4})(?=$|[ .,;\"])");
     // Separate alphabetic sections (e.g. SC-101/А) remain literal certified keys.
     // Flag script transitions inside a section, including Cyrillic lookalikes amid digits.
     private static final Pattern MIXED_SECTION=Pattern.compile("[A-Za-z][А-Яа-яЁё]|[А-Яа-яЁё][A-Za-z]|[0-9][АВЕКМНОРСТХавекмнорстху]|[АВЕКМНОРСТХавекмнорстху][0-9]");
@@ -64,7 +66,8 @@ final class IdentifierRules {
         while(contracts.find()) {
             budget.match();
             if(IdentityRules.insideOrganizationName(text,contracts.start(),budget,out))continue;
-            if(text.subSequence(0,contracts.start()).chars().filter(c->c=='"').count()%2==1)
+            boolean quotedStatement=text.subSequence(0,contracts.start()).chars().filter(c->c=='"').count()%2==1;
+            if(quotedStatement)
                 out.issues.add("UNRESOLVED_MENTION_CONTEXT: contract in a quoted statement at normalized ["+contracts.start()+","+contracts.end()+")");
             if(!ITEM_MARKER.matcher(contracts.group()).find() && NEGATIVE_DISCUSSION.matcher(text).region(contracts.end(),text.length()).lookingAt())continue;
             String prefix=WindowedText.slice(text,Math.max(0,contracts.start()-80),contracts.start()).toLowerCase(java.util.Locale.ROOT);
@@ -78,13 +81,15 @@ final class IdentifierRules {
                 var label=NUMBER_LABEL.matcher(text).region(offset,text.length());
                 if(label.lookingAt()){offset=label.end();explicitlyNumbered=true;lexicalNumber=true;}
             }
-            boolean explicitList=PLURAL.matcher(contracts.group()).find(),alphabeticSeen=false;
+            boolean explicitList=PLURAL.matcher(contracts.group()).find(),alphabeticSeen=false, uncertain=false;
+            boolean statementSeparator=false;
             while(offset<text.length()) {
                 var marker=ITEM_MARKER.matcher(text).region(offset,text.length());
                 if(marker.lookingAt()) offset=marker.end();
                 if(offset>=text.length()) { out.issues.add("UNSUPPORTED_CONTRACT: пустой элемент списка"); break; }
                 if(!first && !marker.lookingAt() && CONTRACT.matcher(text).region(offset,text.length()).lookingAt()) break;
                 if(!first && !marker.lookingAt() && PAREN_FIELD.matcher(text).region(offset,text.length()).lookingAt()) break;
+                if(!first && !marker.lookingAt() && MentionContexts.documentAt(text, offset)) break;
                 char wrapper=0;
                 if(text.charAt(offset)=='(' || text.charAt(offset)=='['){wrapper=text.charAt(offset++);while(offset<text.length()&&text.charAt(offset)==' ')offset++;}
                 if(offset==text.length()){out.issues.add("UNSUPPORTED_CONTRACT: пустая группа номера");break;}
@@ -99,8 +104,17 @@ final class IdentifierRules {
                 }
                 String number=token.group();
                 String validationNumber=number.endsWith(".")?ContractBoundaries.syntaxCore(number):number;
-                if(!number.matches(".*[0-9].*")) {
+                if(!asciiDigit(number)) {
                     String upper=number.toUpperCase(java.util.Locale.ROOT);
+                    if (statementSeparator && !marker.lookingAt() && !quoted && !explicitList) {
+                        if (!inheritedStatementItem(text, token.end(), validationNumber, explicitlyNumbered))
+                            break;
+                    }
+                    if (!quoted && FUNCTION_WORD.matcher(validationNumber).matches()) {
+                        if (first || marker.lookingAt())
+                            out.issues.add("UNSUPPORTED_CONTRACT: unquoted function word in number field");
+                        break;
+                    }
                     if(lexicalNumber && !quoted && !number.equals(upper)){
                         out.issues.add("UNSUPPORTED_CONTRACT: lexical number field has an unquoted prose-like value");break;
                     }
@@ -127,7 +141,7 @@ final class IdentifierRules {
                     if(latin && cyrillic && MIXED_SECTION.matcher(number).find())out.issues.add("MIXED_SCRIPT_CONTRACT: mixed Cyrillic/Latin section retained without confusable folding");
                     var reference=ContractBoundaries.reference(text,token.start(),token.end(),quoted);
                     out.references.add(reference);
-                    if(prefix.matches("(?s).*рамочн(?:ому|ого|ым|ый|ом) +$"))out.frameworkReferenceSeen=true;
+                    if(FRAMEWORK_PREFIX.matcher(prefix).find())out.frameworkReferenceSeen=true;
                     if(reference.completeness()!=PurposeParser.Completeness.COMPLETE)out.issues.add("MATCH_LIMIT: incomplete bounded contract interpretations");
                     int next=token.end();
                     while(next<text.length()&&text.charAt(next)==' ')next++;
@@ -148,8 +162,32 @@ final class IdentifierRules {
                 }
                 var amount=REFERENCE_AMOUNT.matcher(text).region(end,text.length());if(amount.lookingAt())end=amount.end();else if(date.lookingAt() && end+4<=text.length() && text.subSequence(end,end+4).toString().equals(" на ")){out.issues.add("UNSUPPORTED_CONTRACT: unclassified amount/list continuation");break;}
                 MentionContexts.inspectContractSuffix(text,end,out,budget);
-                if(UNCERTAIN_COORDINATOR.matcher(text).region(end,text.length()).lookingAt()){
-                    out.issues.add("UNSUPPORTED_CONTRACT: unresolved alternative-reference coordination");break;
+                if (!out.references.isEmpty()) {
+                    int last=out.references.size()-1;
+                    var ref=out.references.get(last);
+                    if (ref.start()==token.start()) {
+                        var context=MentionContexts.contractContext(text,contracts.start(),ref.end(),end,quotedStatement);
+                        out.references.set(last,ref.withContext(context));
+                        if (context!=MentionContexts.Context.AFFIRMED)
+                            out.issues.add("UNRESOLVED_MENTION_CONTEXT: "+context+" contract at normalized ["+ref.start()+","+ref.end()+")");
+                        if (explicitList && last>referencesBefore) {
+                            var group=MentionContexts.groupSuffix(text,ref.end());
+                            if (group!=MentionContexts.Context.ABSENT)
+                                for(int i=referencesBefore;i<=last;i++) {
+                                    var item=out.references.get(i);
+                                    if(item.context()==MentionContexts.Context.AFFIRMED)
+                                        out.references.set(i,item.withContext(group));
+                                }
+                        }
+                    }
+                }
+                var alternative=UNCERTAIN_COORDINATOR.matcher(text).region(end,text.length());
+                if(alternative.lookingAt()){
+                    out.issues.add("UNSUPPORTED_CONTRACT: unresolved alternative-reference coordination");
+                    uncertain=true; statementSeparator=false; offset=alternative.end();
+                    while(offset<text.length() && ContractBoundaries.space(text.charAt(offset)))offset++;
+                    if(CONTRACT.matcher(text).region(offset,text.length()).lookingAt()) break;
+                    continue;
                 }
                 var separator=SEPARATOR.matcher(text).region(end,text.length());
                 if(!separator.lookingAt()) {
@@ -157,7 +195,7 @@ final class IdentifierRules {
                         if(ITEM_MARKER.matcher(text).region(end+1,text.length()).lookingAt())
                             out.issues.add("UNSUPPORTED_CONTRACT: adjacent explicit number marker without a list boundary");
                         var adjacent=NUMBER.matcher(text).region(end+1,text.length());
-                        if(adjacent.lookingAt() && (alphabetic(adjacent.group(),false)||adjacent.group().matches(".*[0-9].*")
+                        if(adjacent.lookingAt() && (alphabetic(adjacent.group(),false)||asciiDigit(adjacent.group())
                                 || explicitList && adjacent.group().equals(adjacent.group().toUpperCase(java.util.Locale.ROOT))
                                     && !NEXT_FIELD.contains(adjacent.group()) && alphabetic(adjacent.group(),true)))
                             out.issues.add("UNSUPPORTED_CONTRACT: между возможными номерами нет разделителя");
@@ -165,7 +203,13 @@ final class IdentifierRules {
                     break;
                 }
                 offset=separator.end();
+                statementSeparator=separator.group().indexOf(';')>=0 || separator.group().indexOf('；')>=0;
                 if(offset==text.length())break; // terminal field punctuation, not a discarded second reference
+            }
+            if (uncertain) for(int i=referencesBefore;i<out.references.size();i++) {
+                var ref=out.references.get(i);
+                if (ref.context()==MentionContexts.Context.AFFIRMED)
+                    out.references.set(i,ref.withContext(MentionContexts.Context.UNKNOWN));
             }
             if(explicitList && out.references.size()==referencesBefore+1){
                 var only=out.references.get(referencesBefore);
@@ -173,6 +217,19 @@ final class IdentifierRules {
             }
             if(first) out.issues.add("UNSUPPORTED_CONTRACT: нет подтверждённого номера");
         }
+    }
+    static boolean asciiDigit(String token) {
+        for(int i=0;i<token.length();i++) {
+            char ch=token.charAt(i);
+            if(ch>='0' && ch<='9') return true;
+        }
+        return false;
+    }
+    private static boolean inheritedStatementItem(CharSequence text, int end, String value, boolean numbered) {
+        if (NEXT_FIELD.contains(value.toUpperCase(java.util.Locale.ROOT))) return false;
+        while (end < text.length() && ContractBoundaries.space(text.charAt(end))) end++;
+        return (end == text.length() || ";,)]".indexOf(text.charAt(end)) >= 0)
+                && value.equals(value.toUpperCase(java.util.Locale.ROOT)) && alphabetic(value, numbered);
     }
     private static boolean alphabetic(String value,boolean marked) {
         String upper=value.toUpperCase(java.util.Locale.ROOT);

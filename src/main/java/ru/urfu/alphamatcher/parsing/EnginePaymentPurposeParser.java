@@ -33,7 +33,8 @@ public final class EnginePaymentPurposeParser implements PaymentPurposeParser {
             diagnostics.add(new Diagnostic(Kind.EXTRACTED, "Извлечено несколько значений. Само по себе это не означает конфликт ролей; связи участников проверяет движок."));
         var names = f.names().stream().map(n -> n.surface()).toList();
         return new ParseResult(original, field(names, List.of(), f, "NAME"), field(f.inns(), f.invalidInns(), f, "INN"),
-                field(f.contractDisplayNumbers(), List.of(), f, "CONTRACT"), field(f.organizations(), List.of(), f, "ORGANIZATION"),
+                field(f.contractDisplayNumbers(), List.of(), f, "CONTRACT"), field(f.paymentDetails().participants().stream()
+                        .filter(p -> p.kind().equals("ORGANIZATION")).map(p -> p.surface()).distinct().toList(), List.of(), f, "ORGANIZATION"),
                 f.thirdParty(), diagnostics, f);
     }
 

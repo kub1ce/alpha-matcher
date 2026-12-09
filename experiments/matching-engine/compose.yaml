@@ -6,7 +6,7 @@ services:
     environment:
       MYSQL_DATABASE: matching_engine_exp
       MYSQL_USER: matcher
-      MYSQL_PASSWORD: ${MATCHING_DB_PASSWORD:?Set MATCHING_DB_PASSWORD or use Run-MySqlTests.ps1}
+      MYSQL_PASSWORD: ${MATCHING_DB_PASSWORD:?Set MATCHING_DB_PASSWORD}
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
     ports:
       - "127.0.0.1:33077:3306"

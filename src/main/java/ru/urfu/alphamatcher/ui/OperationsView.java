@@ -75,9 +75,9 @@ public class OperationsView extends Div {
         Div actions = UiParts.div("registry-actions", matching);
         if (data instanceof JdbcDemoDataService) {
             actions.add(UiParts.button("app-action app-action--secondary", "Предпросмотр по фильтру", () -> {
-                ComponentUtil.setData(ui, BulkPreviewView.RegistryFilter.class,
-                        new BulkPreviewView.RegistryFilter(registryQuery(), DemoSession.user()));
-                ui.navigate(BulkPreviewView.class);
+                ComponentUtil.setData(ui, JdbcMatchingPanel.RegistryFilter.class,
+                        new JdbcMatchingPanel.RegistryFilter(registryQuery(), DemoSession.user()));
+                ui.navigate(MatchingView.class);
             }));
         }
         filterCard.add(UiParts.div("registry-topline", title, actions));

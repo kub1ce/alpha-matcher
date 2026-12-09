@@ -30,8 +30,6 @@ class NameEvidenceTest {
         "Smith John George|Smith John George",
         "O'Neil José Gabriel|O'Neil José Gabriel"})
     void fullDbNameIsVerifiedComponentByComponent(String surface,String canonical) {
-        // Instrumental of an unfamiliar -ов surname is deliberately still unsupported.
-        if(surface.startsWith("Рябцевым")) { assertFalse(NameNormalizer.matches(surface,canonical));return; }
         var confirmation=NameNormalizer.confirm(surface,canonical);
         assertTrue(confirmation.fullNameMatched(),confirmation.toString());
         assertEquals(surface,confirmation.surface());assertEquals(NameNormalizer.key(canonical),confirmation.databaseCanonical());

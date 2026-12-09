@@ -1,5 +1,19 @@
 # Закреплённый Matching Engine
 
-Корневой POM загружает `ru.urfu.alphamatcher:matching-engine-optimized:1.2.5-m68-br` из локального Maven-репозитория `alpha-matcher-accepted`. Храните JAR, POM и контрольные суммы вместе. SHA-256 JAR - `22e7689badbf2d79b68023085a34ce570d21e1d2c8fa4ee3fec70d9d5a48f087`.
+Приложение и исходный модуль используют `ru.urfu.alphamatcher:matching-engine-optimized:1.2.13-i3-evidence`. Maven разрешает зависимость из `vendor/maven/` через репозиторий `alpha-matcher-accepted` с обязательной проверкой checksum. В Git сохраняется только эта версия: JAR, POM, SHA1 и SHA256 обоих файлов.
 
-Сторонние зависимости разрешаются из репозиториев корневого POM. Для Maven offline все зависимости должны быть заранее в локальном кеше. Исходный модуль разработки движка находится в `experiments/matching-engine-optimized/`. Обычная сборка из исходников не обновляет закреплённый артефакт приложения.
+SHA256 JAR: `0d0eca2059339f4636cf5b2a2bfedd03091ab5cb62fd93cb18c38cd7ec052be5`.
+
+Исходный модуль: `experiments/matching-engine-optimized/`. Для обычной сборки приложения достаточно закреплённого артефакта. Изменения движка требуют отдельной версии в POM модуля и зависимости приложения, целевых финансовых тестов и проверки совместимости сохранённых решений.
+
+Сборка и публикация новой версии из корня:
+
+```powershell
+.\mvnw.cmd -f experiments/matching-engine-optimized/pom.xml package
+python -X utf8 -B tools/dev/publish_engine.py
+.\mvnw.cmd package
+```
+
+`publish_engine.py` отказывается перезаписывать координаты другим содержимым. Исходный manifest формируется как локальная служебная метаинформация; для сборки приложения он не нужен. При смене версии обновите разрешённый каталог и JAR в корневом `.gitignore`. Параметр `project.build.outputTimestamp` фиксирует время записей engine JAR. Публикация не заменяет проверку фактически встроенной зависимости приложения.
+
+Таблица морфологии и лицензия Petrovich находятся в `src/main/resources/ru/urfu/alphamatcher/experiment/morphology/` исходного модуля и включаются в JAR. Остальные сторонние зависимости объявлены в POM; их лицензии и уведомления сохраняются в соответствующих артефактах.

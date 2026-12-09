@@ -13,6 +13,9 @@ import ru.urfu.alphamatcher.demo.DemoMatchingService.Proposal;
 
 /** UI-scoped draft, retained across navigation in one tab. Never contains confirmed links. */
 public class DemoMatchingDraft implements Serializable {
+    private String jdbcJob;
+    public String jdbcJob() { return jdbcJob; }
+    public void jdbcJob(String id) { jdbcJob=id; }
     private LocalDate from = LocalDate.of(2026, 9, 1);
     private LocalDate to = LocalDate.of(2026, 10, 12);
     private boolean includeProcessed;
@@ -28,6 +31,7 @@ public class DemoMatchingDraft implements Serializable {
     void bindSelectionToEmployee(long generation) {
         if (selectionEmployee != generation) {
             selected.clear();
+            jdbcJob=null;
             selectionEmployee = generation;
         }
     }

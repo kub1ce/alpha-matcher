@@ -1,0 +1,4 @@
+# Published Maven artifacts must retain their exact bytes and checksums.
+/vendor/maven/** -text whitespace=cr-at-eol
+# The third-party TSV uses empty final columns; preserve its original bytes.
+/experiments/matching-engine-optimized/src/main/resources/ru/urfu/alphamatcher/experiment/morphology/rules.tsv -text whitespace=-blank-at-eol

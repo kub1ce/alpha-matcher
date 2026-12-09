@@ -5,8 +5,8 @@ import java.util.regex.Pattern;
 final class ContextRules {
     static final String ROLE_LABELS="плательщик(?:а|у|ом|е)?|отправител[ьяюе](?: +платежа)?|получател(?:ь|я|ю|ем|е)(?: +указан)?|бенефициар(?:а|у)?|выгодоприобретател[ьяюе]|средства +предназначены|в пользу|payer|sender|recipient|beneficiary";
     static final String NAME_MARKER="Ф\\.? *И\\.? *О\\.?|F\\.? *I\\.? *O\\.?|full +name";
-    private static final Pattern ROLE=Pattern.compile("(?iu)("+ROLE_LABELS+")\\s*(?:[:=-]\\s*)?(?:(?:"+NAME_MARKER+")\\s*[:=-]?\\s*)?(?:ИП\\s*)?$");
-    private static final Pattern ORGANIZATION_ROLE=Pattern.compile("(?iu)("+ROLE_LABELS+") *[:=-]? *(?:ООО|АО|ПАО|ОАО|ЗАО) +\"[^\"]{1,160}\" *,? *$");
+    private static final Pattern ROLE=Pattern.compile("(?iu)(?<!\\p{L})("+ROLE_LABELS+")\\s*(?:[:=-]\\s*)?(?:(?:"+NAME_MARKER+")\\s*[:=-]?\\s*)?(?:ИП\\s*)?$");
+    private static final Pattern ORGANIZATION_ROLE=Pattern.compile("(?iu)(?<!\\p{L})("+ROLE_LABELS+") *[:=-]? *(?:ООО|АО|ПАО|ОАО|ЗАО) +\"[^\"]{1,160}\" *,? *$");
     private static final Pattern ACTING=Pattern.compile("(?iu)(?:^|[^\\p{L}])(?:за|от имени|по поручению)\\s*(?:ИП\\s*)?$");
     private static final Pattern FOR=Pattern.compile("(?iu)(?<!\\p{L})за +([\\p{L}-]{1,80})(?!\\p{L})");
     private static final Pattern NEGATED=Pattern.compile("(?iu)(?<!\\p{L})(?:не +(?:по +)?(?:договор|плательщик|получател|ИНН|выгодоприобретател)|без +(?:договора|ИНН))(?![a-z])");

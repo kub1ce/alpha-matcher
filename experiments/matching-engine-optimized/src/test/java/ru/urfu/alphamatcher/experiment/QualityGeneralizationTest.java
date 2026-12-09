@@ -93,7 +93,7 @@ class QualityGeneralizationTest {
         assertEquals(expected,NameNormalizer.resolve(surface).key());
     }
     @Test void ambiguousAdjectiveLikeForeignSurnameNeedsAdditionalMorphologicalEvidence() {
-        assertFalse(NameNormalizer.matches("Топчий Аделины Павловны","Топчий Аделина Павловна"));
+        assertTrue(NameNormalizer.matches("Топчий Аделины Павловны","Топчий Аделина Павловна"));
     }
     @Test void multipleInnsAndThirdPartiesRemainManualEvenAfterBetterNames() {
         for(String suffix:List.of(", ИНН 9900000031", ", от имени ООО «Маяк»", ", за клиента"))

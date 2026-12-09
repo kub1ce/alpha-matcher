@@ -99,11 +99,15 @@ public class ContractsView extends Div {
 
     private void refreshFromStart() { saved.page = 0; refresh(); }
     private void refresh() {
+        data.readMatchingSnapshot(()->{refreshSnapshot();return null;});
+    }
+    private void refreshSnapshot() {
         String selectedType = ALL_TYPES.equals(saved.type) ? "" : saved.type;
         var result = contracts.search(new DemoContractService.Query(saved.text, selectedType, saved.sort, saved.descending),
                 saved.page, AppPagination.PAGE_SIZE, state);
         saved.page = result.page();
-        count.setText("Всего договоров: " + data.contracts().size() + (result.total() == data.contracts().size()
+        int catalogTotal=data.contractCount();
+        count.setText("Всего договоров: " + catalogTotal + (result.total() == catalogTotal
                 ? "" : " · Найдено: " + result.total()));
         pagination.update(result.total(), saved.page);
         sortButtons.forEach((key, button) -> {
@@ -115,16 +119,18 @@ public class ContractsView extends Div {
         });
         rows.removeAll();
         if (result.rows().isEmpty()) rows.add(UiParts.text("registry-empty", "Договоры по заданным условиям не найдены"));
-        for (var contract : result.rows()) rows.add(row(contract));
+        var parties=data.contractParties(result.rows(),state);
+        var counts=data.contractLinkedCounts(result.rows().stream().map(DemoDataService.Contract::id).collect(java.util.stream.Collectors.toSet()),state);
+        for (var contract : result.rows()) rows.add(row(contract,parties.get(contract.id()),counts.getOrDefault(contract.id(),0)));
     }
 
-    private Div row(DemoDataService.Contract contract) {
+    private Div row(DemoDataService.Contract contract,DemoDataService.ContractParties parties,int linkedCount) {
         RouterLink id = new RouterLink(contracts.number(contract), ContractDetailView.class,
                 new RouteParameters("id", contract.id()));
         id.setClassName("registry-reference");
         Span subject = clipped("contracts-subject", data.contractDescription(contract));
-        DemoDataService.Party payer = data.contractParty(contract, true, state);
-        DemoDataService.Party recipient = data.contractParty(contract, false, state);
+        DemoDataService.Party payer = parties.payer();
+        DemoDataService.Party recipient = parties.recipient();
         DemoDataService.Party beneficiary = contract.beneficiary();
         Div row = UiParts.div("contracts-grid contracts-row", id, UiParts.text("contracts-date", contract.date()),
                 subject, party(contract.payer(), payer), party(contract.recipient(), recipient),
@@ -132,9 +138,9 @@ public class ContractsView extends Div {
                         : UiParts.div("contracts-party", UiParts.beneficiaryBadge(beneficiary.name()),
                                 UiParts.text("contracts-inn", "ИНН: " + (beneficiary.inn().isBlank()
                                         ? "Не указан" : beneficiary.inn()))),
-                UiParts.text("contracts-operation-count", String.valueOf(contracts.linkedOperationCount(contract.id(), state))));
+                UiParts.text("contracts-operation-count", String.valueOf(linkedCount)));
         row.getElement().setAttribute("data-contract-id", contract.id());
-        var match = contracts.match(contract, saved.text, state);
+        var match = contracts.match(contract, saved.text, parties);
         if (match != null && match != DemoContractService.Match.ALL) {
             id.getElement().setAttribute("title", match.label());
             id.getElement().setAttribute("aria-label", contracts.number(contract) + " · " + match.label());

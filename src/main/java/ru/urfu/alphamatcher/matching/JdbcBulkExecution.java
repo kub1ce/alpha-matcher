@@ -50,6 +50,7 @@ public final class JdbcBulkExecution {
     }
 
     static void requireEditable(Connection c,String id) throws SQLException {
+        if(JdbcBulkManual.done(c,id,true)!=null)throw new IllegalStateException("Задание уже передано на ручной разбор.");
         if (installed(c) && run(c,id,false)!=null) throw new IllegalStateException("Выбор уже подтверждён.");
     }
 
@@ -86,11 +87,13 @@ public final class JdbcBulkExecution {
     }
 
     public Progress authorize(DemoUser user,String id,long selectionToken) {
+        BulkPhaseTiming.mark("authorize-start",id,BulkPhaseTiming.now());
         DemoPermissions.require(user,Action.APPLY_SAFE);
         return storage.tx(false,c -> {
             var job=job(c,user,id,true);
             var old=run(c,id,true);
             if (old!=null) return old.progress();
+            if(JdbcBulkManual.done(c,id,true)!=null)throw new IllegalStateException("Задание уже передано на ручной разбор.");
             if (job.choice()!=selectionToken) throw new IllegalStateException("Выбор изменился. Подтвердите его заново.");
             if (!allowed(c,user)) throw new IllegalStateException("Право пакетного подтверждения отсутствует.");
             if (!"READY".equals(job.status()) || job.selected()==0 || job.revision()==null)
@@ -109,7 +112,7 @@ public final class JdbcBulkExecution {
         try (var matcher = storage.matcher()) {
             return storage.tx(false,c -> step(c,user,id,matcher));
         } catch (SQLException error) {
-            throw new IllegalStateException("Не удалось открыть или закрыть JDBC-расчёт.", error);
+            throw new IllegalStateException("Не удалось начать или завершить обработку. Проверьте состояние задания и журнал перед повторным действием.", error);
         }
     }
 
@@ -122,6 +125,7 @@ public final class JdbcBulkExecution {
             }
             return null;
         });
+        BulkPhaseTiming.mark("execute-return",id,BulkPhaseTiming.now());
     }
 
     private Progress step(Connection c,DemoUser user,String id,JdbcBulkMatcher matcher) throws SQLException {

@@ -1,93 +1,39 @@
-# Java / JVM
+# Java, build products and generated frontend
 *.class
-*.log
-*.ctxt
-.mtj.tmp/
 *.jar
-!/vendor/maven/ru/urfu/alphamatcher/matching-engine-optimized/1.2.5-m68-br/matching-engine-optimized-1.2.5-m68-br.jar
-# Keep the Maven Wrapper binary if this project uses it.
 !/.mvn/wrapper/maven-wrapper.jar
+!/vendor/maven/ru/urfu/alphamatcher/matching-engine-optimized/1.2.13-i3-evidence/matching-engine-optimized-1.2.13-i3-evidence.jar
+*.jar.original
 *.war
-*.nar
 *.ear
-*.zip
-*.tar.gz
-*.rar
+*.nar
+**/target/
+/target-*/
+/release/
+**/node_modules/
+**/.vaadin/
+/src/main/frontend/generated/
+/frontend/generated/
 
-# JVM crash dumps and profiling artifacts
+# Runtime state, database files and profiling output
+**/runtime/
+**/mysql-data/
+**/private/
+*.log
+*.pid
+*.jfr
+*.hprof
+*.dmp
+*.etl
+*.trace
 hs_err_pid*
 replay_pid*
-*.hprof
-*.jfr
-*.dmp
 
-# IDE / operating systems
-.idea/
-.vscode/
-*.iml
-.DS_Store
-Thumbs.db
-Desktop.ini
-
-# Build outputs / generated frontend
-**/target/
-/release/
-/target-*/
-*.jar.original
-**/node_modules/
-/frontend/generated/
-/src/main/frontend/generated/
-**/.vaadin/
-
-# Project-local research and handoff exports (existing policy)
-docs/design/
-docs/qa/
-/docs/report-handoff/
-
-# Credentials and private local configuration
+# Local configuration, credentials and editor state
 .env
 .env.*
 !.env.example
 !.env.*.example
-**/private/
-
-# QA runtimes and local database state
-# Includes qa/finalization/runtime/release-candidate.jar: retain its local backup.
-/runtime/
-/qa/**/runtime/
-/experiments/**/runtime/
-/tools/**/runtime/
-**/mysql-data/
-/qa/**/logs/
-/qa/**/datasets-tmp/
-
-# Python tooling and generated files
-**/__pycache__/
-**/.venv/
-**/venv/
-**/site-packages/
-**/.pytest_cache/
-**/.mypy_cache/
-**/.ruff_cache/
-*.py[cod]
-
-# Temporary files
-*.etl
-*.tmp
-*.partial
-*.pid
-*.swp
-
-
-# Copies, generated frontend and downloaded local services
-/_old-backup-conflicts/
-**/build-isolated-*/
-**/plot-runtime/
-*.trace
-*.bak
-*.stackdump
-
-# Local configuration overrides and private key material
 **/application-local.properties
 **/application-local.yml
 **/application-local.yaml
@@ -96,15 +42,43 @@ docs/qa/
 *.p12
 *.pfx
 *.jks
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+Desktop.ini
 
-# The application uses only the pinned 1.2.5-m68-br Maven coordinate.
-/vendor/maven/ru/urfu/alphamatcher/matching-engine-optimized/1.2.4-m68-qa/
+# Python and local downloaded tooling
+**/__pycache__/
+**/.venv/
+**/venv/
+**/site-packages/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+*.py[cod]
+**/plot-runtime/
+**/build-isolated-*/
 
-# Retired engine workspace: keep only the SQL, fixtures and ownership helper
-# used by the current engine tests and disposable MySQL tools.
+# Local development records and obsolete duplicate documents
+/qa/
+/docs/iterations/
+/docs/design/
+/docs/qa/
+/docs/report-handoff/
+/_old-backup-conflicts/
+/database/schema.sql
+/docs/database/er-diagram.mmd
+/.dockerignore
+
+# Keep only the active published engine dependency. Source manifests are local metadata.
+/vendor/maven/ru/urfu/alphamatcher/matching-engine-optimized/*
+!/vendor/maven/ru/urfu/alphamatcher/matching-engine-optimized/1.2.13-i3-evidence/
+/vendor/maven/ru/urfu/alphamatcher/matching-engine-optimized/*/source-manifest.json
+
+# Shared regression fixtures and optional disposable MySQL service
 /experiments/matching-engine/*
-!/experiments/matching-engine/.gitattributes
-!/experiments/matching-engine/.gitignore
 !/experiments/matching-engine/compose.yaml
 !/experiments/matching-engine/sql/
 /experiments/matching-engine/sql/*
@@ -117,11 +91,8 @@ docs/qa/
 /experiments/matching-engine/src/test/resources/*
 !/experiments/matching-engine/src/test/resources/cases.csv
 !/experiments/matching-engine/src/test/resources/fixtures.sql
-!/experiments/matching-engine/stage5a/
-/experiments/matching-engine/stage5a/*
-!/experiments/matching-engine/stage5a/persistence_v2.py
 
-# Engine module and small fixtures required by MySQL IT and StreamingDifferentialTest.
+# Active engine source and fixtures used by its automated regression tests
 /experiments/matching-engine-optimized/*
 !/experiments/matching-engine-optimized/.gitignore
 !/experiments/matching-engine-optimized/pom.xml
@@ -138,13 +109,14 @@ docs/qa/
 /experiments/matching-engine-optimized/stage4batch/baseline-4b1/*
 !/experiments/matching-engine-optimized/stage4batch/baseline-4b1/src/
 
-# Local evidence and retired QA runners. Keep the reusable MySQL fixture runner
-# and the Flyway smoke entry point used by tools/dev/jdbc.py.
-/qa/customer-validation/
-/qa/finalization/
-/qa/parser-context-20261113/
-/qa/performance/
-/qa/final-hardening/*
-!/qa/final-hardening/run_mysql.py
-/qa/theme-parser-20261113/*
-!/qa/theme-parser-20261113/flyway_smoke.py
+# Archives and temporary files
+*.zip
+*.tar.gz
+*.rar
+*.tmp
+*.partial
+*.swp
+*.bak
+*.stackdump
+*.ctxt
+.mtj.tmp/

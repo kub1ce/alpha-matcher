@@ -226,7 +226,7 @@ class JdbcRecoveryIntegrationTest {
         assertCommittedOnce();
     }
 
-    @Test void changedPayerOnBothSidesCannotConfirmAnOldIdentityWithSameDecision() throws Exception {
+    @Test void changedPayerOnBothSidesChangesEvidenceAndCannotConfirmAnOldIdentity() throws Exception {
         String original = "Оплата по договору № D-001, ИНН 9900000017";
         try (var c = jdbc.getConnection(); var stmt = c.createStatement()) {
             stmt.executeUpdate("UPDATE operation SET payment_purpose='Договор № D-001; ИНН 9900000024' WHERE id=1");
@@ -242,7 +242,12 @@ class JdbcRecoveryIntegrationTest {
                         UPDATE contract_party SET client_id=3
                         WHERE contract_id=101 AND role_id=(SELECT id FROM contract_party_role WHERE code='PAYER')
                         """);
-                assertEquals(oldDecision, data.analyze(ID), "Status and checks alone lack both changed identities");
+                var changed=data.analyze(ID);
+                assertEquals(oldDecision.status(),changed.status());
+                assertEquals(oldDecision.proposedContractId(),changed.proposedContractId());
+                assertEquals(oldDecision.checks(),changed.checks());
+                assertNotEquals(oldDecision.diagnostics(),changed.diagnostics(),"I3 records changed bank-party identities even when status/checks agree");
+                assertNotEquals(oldDecision,changed);
                 assertThrows(IllegalStateException.class, () -> apply(data, old, ACTOR));
                 assertNull(contract());
                 assertTrue(data.state().auditEvents().isEmpty());

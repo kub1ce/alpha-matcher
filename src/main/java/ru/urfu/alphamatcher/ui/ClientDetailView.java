@@ -24,6 +24,10 @@ public class ClientDetailView extends Div implements BeforeEnterObserver {
     private final Div operationRows = UiParts.div("client-operation-rows");
     private final AppPagination pagination = new AppPagination(this::showOperationPage);
     private final Span operationCount=UiParts.text("contract-section-title","");
+    private final Div contractRows=UiParts.div("client-contract-list");
+    private final Span contractCount=UiParts.text("contract-section-title","");
+    private final AppPagination contractPagination=new AppPagination(this::showContractPage);
+    private int contractPage;
     private int operationPage;
     private String clientId;
     private String returnSource;
@@ -44,10 +48,14 @@ public class ClientDetailView extends Div implements BeforeEnterObserver {
         clientId = id;
         returnSource = source;
         operationPage = 0;
+        contractPage = 0;
         refresh();
     }
 
     private void refresh() {
+        data.readMatchingSnapshot(()->{refreshSnapshot();return null;});
+    }
+    private void refreshSnapshot() {
         if (clientId == null) return;
         String id = clientId;
         String source = returnSource;
@@ -101,24 +109,28 @@ public class ClientDetailView extends Div implements BeforeEnterObserver {
     }
 
     private Div contractsSection(DemoDataService.Party party) {
-        List<DemoClientService.RelatedContract> related = clients.contracts(party.id(), state);
-        Div body = UiParts.div("client-contract-list");
-        if (related.isEmpty()) body.add(UiParts.text("contract-empty", "Связанных договоров пока нет."));
-        for (DemoClientService.RelatedContract item : related) {
+        showContractPage(contractPage);
+        return UiParts.div("contract-section",UiParts.div("contract-section-header",contractCount),contractRows,contractPagination);
+    }
+    private void showContractPage(int requested) {
+        if(clientId==null)return;
+        var result=data.clientContractPage(clientId,state,requested,AppPagination.PAGE_SIZE);contractPage=result.page();
+        contractRows.removeAll();contractCount.setText("Договоры участника ("+result.total()+")");
+        contractPagination.update(result.total(),result.page());
+        if(result.rows().isEmpty())contractRows.add(UiParts.text("contract-empty","Связанных договоров пока нет."));
+        for (DemoClientService.RelatedContract item : result.rows()) {
             DemoDataService.Contract contract = item.contract();
             RouterLink link = new RouterLink(contract.id(), ContractDetailView.class,
                     new RouteParameters("id", contract.id()));
             link.setQueryParameters(QueryParameters.simple(
-                    java.util.Map.of("from", "client/" + party.id())));
+                    java.util.Map.of("from", "client/" + clientId)));
             link.setClassName("registry-reference");
-            body.add(UiParts.div("client-contract-card",
+            contractRows.add(UiParts.div("client-contract-card",
                     UiParts.div("client-contract-top", link, UiParts.text("contracts-date", contract.date())),
                     UiParts.text("client-contract-subject", contract.name()),
                     UiParts.div("client-contract-meta", UiParts.text("", "Роль: " + String.join(", ", item.roles())),
                             UiParts.text("", "Плат.: " + contract.payer() + " · Получ.: " + contract.recipient()))));
         }
-        return UiParts.div("contract-section", UiParts.div("contract-section-header",
-                UiParts.text("contract-section-title", "Договоры участника (" + related.size() + ")")), body);
     }
 
     private Div operationsSection() {

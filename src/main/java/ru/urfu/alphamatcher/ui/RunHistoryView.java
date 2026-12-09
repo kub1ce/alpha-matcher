@@ -1,6 +1,7 @@
 package ru.urfu.alphamatcher.ui;
 
 import java.time.format.DateTimeFormatter;
+import ru.urfu.alphamatcher.demo.DemoSession;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.dialog.Dialog;
@@ -73,6 +74,9 @@ public class RunHistoryView extends Div {
         search.addValueChangeListener(event -> refreshFromStart());
         type.addValueChangeListener(event -> refreshFromStart());
         refresh();
+        if(data instanceof ru.urfu.alphamatcher.matching.JdbcDemoDataService jdbc && DemoSession.user()!=null && jdbc.bulkPreview().available())
+            add(new com.vaadin.flow.component.details.Details("Массовые задания",new JdbcMatchingHistory(jdbc)));
+
     }
 
     private void refreshFromStart() { page = 0; refresh(); }

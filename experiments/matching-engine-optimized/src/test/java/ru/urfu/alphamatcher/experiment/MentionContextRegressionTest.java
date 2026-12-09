@@ -28,5 +28,5 @@ class MentionContextRegressionTest {
  @ParameterizedTest @ValueSource(strings={"денежных средств","банковского перевода","выполняет расчет","действует как индивидуальный предприниматель","ожидает уточнения реквизитов"})
  void roleCueAloneDoesNotProvePersonalName(String phrase){var f=parser.parse("Отправитель "+phrase+".");assertTrue(f.names().isEmpty(),f.toString());assertTrue(f.roleClaims().stream().noneMatch(c->c.kind().equals("NAME")));assertFalse(f.issues().isEmpty());}
  @Test void negativeThirdPartyIsNotAnAffirmedFact(){var f=parser.parse("Платеж НЕ является исполнением обязательства за третье лицо");assertEquals(MentionContexts.Context.NEGATED,MentionContexts.thirdPartyContext(f));}
- @Test void whitespaceMetamorphismsKeepAvailableCases(){for(String text:EXACT)for(String space:List.of("\u00a0","\u202f","\t","\n\n")){var a=parser.parse(text);var b=parser.parse(text.replace(" ",space));assertEquals(a,b);}}
+ @Test void whitespaceMetamorphismsKeepAvailableCases(){for(String text:EXACT)for(String space:List.of("\u00a0","\u202f","\t","\n\n")){var a=parser.parse(text);var b=parser.parse(text.replace(" ",space));ParserAssertions.equivalent(a,b);}}
 }

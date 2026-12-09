@@ -29,6 +29,7 @@ import ru.urfu.alphamatcher.demo.DemoSession;
 @Route(value = "section/matching", layout = MainLayout.class)
 @PageTitle("Автопривязка - А.Выгодоприобретатель")
 public class MatchingView extends Div implements BeforeEnterObserver {
+    private JdbcMatchingPanel jdbcPanel;
     private final DemoDataService data;
     private final DemoMatchingService matching;
     private final DemoOperationState state;
@@ -66,6 +67,11 @@ public class MatchingView extends Div implements BeforeEnterObserver {
         this.data = data;
         this.matching = matching;
         this.state = data.state();
+        if(data instanceof ru.urfu.alphamatcher.matching.JdbcDemoDataService jdbc) {
+            this.draft=DemoSession.matchingDraft();this.selected=draft.selected();
+            this.pagination=null;this.applyButton=null;this.manualButton=null;this.clearButton=null;
+            jdbcPanel=new JdbcMatchingPanel(jdbc);add(jdbcPanel);return;
+        }
         DemoStateUpdates.bind(this, state, this::refreshBusinessState);
         this.draft = DemoSession.matchingDraft();
         this.pagination = new AppPagination(target -> {
@@ -153,6 +159,7 @@ public class MatchingView extends Div implements BeforeEnterObserver {
 
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
+        if(jdbcPanel!=null){jdbcPanel.enter(event);return;}
         var query = event.getLocation().getQueryParameters().getParameters();
         if (query.containsKey("repeat")) {
             String requested = query.get("repeat").getFirst();
@@ -219,7 +226,7 @@ public class MatchingView extends Div implements BeforeEnterObserver {
         if (analysisThread != null) analysisThread.interrupt();
         long generation = ++analysisGeneration;
         String author = currentInitiator();
-        analysisStatus.setText("Выполняется анализ Matching Engine...");
+        analysisStatus.setText("Выполняется анализ операций...");
         cancelAnalysis.setVisible(true);
         ui.setPollInterval(1000);
         analysisThread = Thread.ofVirtual().name("matching-preview").start(() -> {

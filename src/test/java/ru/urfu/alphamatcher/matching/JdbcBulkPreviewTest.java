@@ -57,11 +57,21 @@ class JdbcBulkPreviewTest {
         assertTrue(ready.job().absent() > 0);
         assertEquals(140,ready.job().safe()+ready.job().review()+ready.job().absent()+ready.job().skipped());
         var ids=new HashSet<Long>();
-        for (int index=0;index<14;index++)
-            for (var row : jobs.page(OWNER,id,index).rows()) {
+        var expectedIds=new java.util.ArrayList<Long>();
+        try(var c=connection();var q=c.createStatement();var rows=q.executeQuery("SELECT id FROM operation ORDER BY id")) {
+            while(rows.next())expectedIds.add(rows.getLong(1));
+        }
+        for (int index=0;index<14;index++) {
+            var page=jobs.page(OWNER,id,index);
+            assertEquals(expectedIds.subList(index*10,index*10+10),page.rows().stream().map(JdbcBulkPreview.Result::id).toList());
+            for (var row : page.rows()) {
                 assertTrue(ids.add(row.id()));
-                assertTrue(row.evidence().contains("Decision["));
+                var detail=jobs.detail(OWNER,id,row.id());
+                assertTrue(detail.audit().contains("Decision["));
+                assertEquals(row.id(),detail.snapshot().operationId());
+                assertEquals(row.status(),detail.snapshot().status().name());
             }
+        }
         assertEquals(140,ids.size());
         var first=ready.rows().getFirst();
         jobs.select(OWNER,id,first.id(),false);
@@ -78,6 +88,28 @@ class JdbcBulkPreviewTest {
         restarted.selectAll(OWNER,id,true);
         assertEquals(140,restarted.page(OWNER,id,0).job().selected());
         assertEquals(0,restarted.recent(DemoUser.ISAEV).size());
+    }
+
+    @Test void indexedPagesKeepPartialLastPageAndIndividualExclusion() throws Exception {
+        var expected=new java.util.ArrayList<Long>();
+        try(var c=connection();var q=c.createStatement();var rows=q.executeQuery("""
+                SELECT id FROM operation WHERE operation_at>='2026-10-03' AND operation_at<'2026-10-04' ORDER BY id
+                """)) {
+            while(rows.next())expected.add(rows.getLong(1));
+        }
+        assertTrue(expected.size()>10 && expected.size()<20);
+        var jobs=service();var day=LocalDate.of(2026,10,3);
+        String id=jobs.start(OWNER,day,day,true);
+        var first=finished(jobs,id);
+        assertEquals(expected.size(),first.job().inspected());
+        assertEquals(expected.subList(0,10),first.rows().stream().map(JdbcBulkPreview.Result::id).toList());
+        var last=jobs.page(OWNER,id,Long.MAX_VALUE);
+        assertEquals(1,last.index());
+        assertEquals(expected.subList(10,expected.size()),last.rows().stream().map(JdbcBulkPreview.Result::id).toList());
+        long excluded=last.rows().getLast().id();jobs.select(OWNER,id,excluded,false);
+        assertFalse(jobs.page(OWNER,id,1).rows().getLast().selected());
+        assertEquals(expected.size()-1,jobs.page(OWNER,id,0).job().selected());
+        assertEquals(expected.subList(0,10),jobs.page(OWNER,id,-1).rows().stream().map(JdbcBulkPreview.Result::id).toList());
     }
 
     @Test void abandonedPreparationCanBeClosedOnlyByInitiator() throws Exception {

@@ -35,7 +35,7 @@
         <dependency>
             <groupId>ru.urfu.alphamatcher</groupId>
             <artifactId>matching-engine-optimized</artifactId>
-            <version>1.2.5-m68-br</version>
+            <version>1.2.13-i3-evidence</version>
         </dependency>
         <dependency>
             <groupId>com.vaadin</groupId>

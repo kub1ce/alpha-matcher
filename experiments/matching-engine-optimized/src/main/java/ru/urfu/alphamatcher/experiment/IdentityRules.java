@@ -7,17 +7,18 @@ final class IdentityRules {
     private static final Pattern FULL=Pattern.compile("(?iu)(?<![\\p{L}-])(?=("+WORD+" "+WORD+" "+WORD+")(?![\\p{L}-]))");
     private static final Pattern LABEL_MARKER=Pattern.compile("(?iu)(?<!\\p{L})(?:"+ContextRules.NAME_MARKER+")(?!\\p{L}) *[:=-]? *");
     private static final Pattern ENTREPRENEUR=Pattern.compile("(?iu)(?<!\\p{L})(?:ИП|индивидуальный предприниматель)(?!\\p{L}) *(?:Ф\\.? *И\\.? *О\\.?(?!\\p{L}) *[:=-]? *)?");
-    private static final Pattern INITIALS=Pattern.compile("(?iu)(?<![\\p{L}-])("+WORD+") +([а-яё])\\. *([а-яё])\\.");
+    private static final Pattern INITIALS=Pattern.compile("(?iu)(?<![\\p{L}-])("+WORD+") +([а-яё])(?:\\. *| +)([а-яё])(?:\\.|(?=$|[ ,;]))");
     private static final Pattern INITIALS_FIRST=Pattern.compile("(?iu)(?<![\\p{L}-])([а-яё])\\. *([а-яё])\\. +("+WORD+")(?![\\p{L}-])");
     private static final Pattern SERVICE_NAME=Pattern.compile("(?iu)(?:имени|поручению|за|для|по|от|в|на|как|из|о|об|не)");
     private static final Pattern PATRONYMIC=Pattern.compile("(?iu).*(?:ич(?:а|у|ем|ом|е)?|(?:овн|евн|ичн)(?:а|ы|е|у|ой))$");
     static final Pattern ORGANIZATION=Pattern.compile("(?iu)(?<!\\p{L})(?:общество с ограниченной ответственностью|публичное акционерное общество|акционерное общество|ООО|ПАО|ОАО|ЗАО|АО)(?!\\p{L}) *");
-    private static final Pattern STOP=Pattern.compile("(?iu)(?:[,;]| +(?=(?:ИНН|ФИО|договор|дог\\.|по договору|от имени|по поручению)(?!\\p{L})))");
+    private static final Pattern STOP=Pattern.compile("(?iu)(?:[,;]|[\\s\\p{Z}]+(?=(?:ИНН|ФИО|договор|дог\\.|по[\\s\\p{Z}]+договору|от[\\s\\p{Z}]+имени|по[\\s\\p{Z}]+поручению)(?!\\p{L})))");
+    private static final Pattern TAX_BOUNDARY=Pattern.compile("(?iu)(?:[.!?][\\s\\p{Z}]*|[\\s\\p{Z}]+)(?=(?:НДС|Без[\\s\\p{Z}]+(?:НДС|налога)|В[\\s\\p{Z}]+том[\\s\\p{Z}]+числе|В[\\s\\p{Z}]*т\\.[\\s\\p{Z}]*ч\\.)(?!\\p{L}))");
     private static final Pattern THIRD=Pattern.compile("(?iu)(?<!\\p{L})(?:за +треть(?:е|его|ю) +лиц[оа]|в пользу +третьего +лица|от имени|по поручению|за +ИП)(?!\\p{L})");
     private static final Pattern ACTOR_LABEL=Pattern.compile("(?iu)(?<!\\p{L})(?:"+ContextRules.ROLE_LABELS+")(?!\\p{L}) *[:=-]? *");
     private static final Pattern ACTOR_NON_NAME=Pattern.compile("(?iu)(?:ИНН|INN|"+ContextRules.NAME_MARKER+"|ИП|ООО|АО|ПАО|ОАО|ЗАО|общество|акционерное|индивидуальный)(?!\\p{L})");
     private static final Pattern ACTOR_WORDS=Pattern.compile("[\\p{L}\\p{M}]+(?:[-'’][\\p{L}\\p{M}]+)*(?: +[\\p{L}\\p{M}]+(?:[-'’][\\p{L}\\p{M}]+)*){0,3}");
-    private static final Pattern ACTOR_STOP=Pattern.compile("(?iu)[,;:!?，；：。！？]|\\.(?= |$)| +(?=(?:ИНН|INN|договор|contract|"+ContextRules.NAME_MARKER+"|"+ContextRules.ROLE_LABELS+"|по договору|от имени|по поручению|оплата|плат[её]ж|расч[её]т|перечисление|payment|purpose|amount)(?!\\p{L}))| +(?=[\\p{L}]{2,32} *[:=])");
+    private static final Pattern ACTOR_STOP=Pattern.compile("(?iu)[,;:!?，；：。！？]|\\.(?= |$)| +(?=(?:ИНН|INN|договор|contract|"+ContextRules.NAME_MARKER+"|"+ContextRules.ROLE_LABELS+"|по договору|от имени|по поручению|оплата|плат[её]ж|расч[её]т|перечисление|Сумма|НДС|payment|purpose|amount)(?!\\p{L}))| +(?=[\\p{L}]{2,32} *[:=])");
     private static final Pattern INN_ROLE_SUFFIX=Pattern.compile("(?iu)(?:ИНН|INN) *[:=-]? *$");
     private static final Pattern META_PREFIX=Pattern.compile("(?iu)(?:сведения|информация|данные) +(?:о|об) +$");
     private static final Pattern META_PREDICATE=Pattern.compile("(?iu)(?:требуют +уточнения|нуждаются +в +уточнении|уточняются|уточняется|отсутствуют|отсутствует|не +указаны|не +указана)(?=$|[.;,])");
@@ -32,7 +33,7 @@ final class IdentityRules {
         var spans=new java.util.ArrayList<int[]>();var org=ORGANIZATION.matcher(text);
         while(org.find()){budget.check();int start=org.end(),end;boolean quoted=start<text.length()&&text.charAt(start)=='"';
             if(quoted){end=WindowedText.indexOf(text,'"',start+1);if(end<0)end=text.length();else end++;}
-            else {int limit=Math.min(text.length(),start+161);var stop=STOP.matcher(text).region(start,limit);end=stop.find()?stop.start():limit;}
+            else end=organizationEnd(text,start);
             spans.add(new int[]{start,end,quoted?1:0});
         }
         out.scopeSource=text;out.organizationIndex=new OrganizationIndex(spans);return out.organizationIndex;
@@ -75,20 +76,24 @@ final class IdentityRules {
         }
         var initials=INITIALS.matcher(text);
         while(initials.find()) {
-            budget.match(); String value=initials.group(1)+" "+initials.group(2)+"."+initials.group(3)+".";
+            budget.match(); String value=initials.group();
+            if(value.indexOf('.')<0 && (!Character.isUpperCase(initials.group(2).charAt(0)) || !Character.isUpperCase(initials.group(3).charAt(0))))continue;
             if(SERVICE_NAME.matcher(initials.group(1)).matches()||insideQuotedOrganizationName(text,initials.start(),budget,out))continue;
             addName(text,value,initials.start(),out);
             out.issues.add("INCOMPLETE_NAME: инициалы не подтверждают полное ФИО");
         }
         var beforeSurname=INITIALS_FIRST.matcher(text);
-        while(beforeSurname.find()) { budget.match();if(insideQuotedOrganizationName(text,beforeSurname.start(),budget,out))continue;String value=beforeSurname.group(1)+"."+beforeSurname.group(2)+". "+beforeSurname.group(3);addName(text,value,beforeSurname.start(),out);out.issues.add("INCOMPLETE_NAME: initials before surname do not establish full identity"); }
+        while(beforeSurname.find()) { budget.match();if(insideQuotedOrganizationName(text,beforeSurname.start(),budget,out)||PaymentDetails.taxFormula(text,beforeSurname.start(),beforeSurname.end()))continue;String value=beforeSurname.group();addName(text,value,beforeSurname.start(),out);out.issues.add("INCOMPLETE_NAME: initials before surname do not establish full identity"); }
         var entrepreneurs=ENTREPRENEUR.matcher(text);
         while(entrepreneurs.find()) {
             budget.match();if(insideQuotedOrganizationName(text,entrepreneurs.start(),budget,out))continue;
             if(Pattern.compile("(?iu)как +$").matcher(text.subSequence(Math.max(0,entrepreneurs.start()-20),entrepreneurs.start())).find()) {
                 out.issues.add("UNSUPPORTED_ACTOR_CONTEXT: entrepreneur capacity is not a person identity at normalized ["+entrepreneurs.start()+","+entrepreneurs.end()+")");continue;
             }
-            if(!out.nameStarts.contains(entrepreneurs.end())) out.issues.add("UNSUPPORTED_NAME_FORMAT: имя ИП не подтверждено полным ФИО");
+            if(!out.nameStarts.contains(entrepreneurs.end())) {
+                observeExplicit(text,entrepreneurs.end(),out,explicitRanges,true);
+                out.issues.add("UNSUPPORTED_NAME_FORMAT: наблюдаемое имя ИП требует проверки полноты и нормализации");
+            }
         }
         var org=ORGANIZATION.matcher(text);
         while(org.find()) {
@@ -99,13 +104,26 @@ final class IdentityRules {
                 if(end<0 || end-start>256) { out.issues.add("UNSUPPORTED_ORGANIZATION: незакрытые кавычки/слишком длинное название"); continue; }
                 end++;
             } else {
-                var stop=STOP.matcher(text).region(start,text.length()); end=stop.find()?stop.start():text.length();
+                end=organizationEnd(text,start);
                 if(end-start>160 || WindowedText.slice(text,start,end).isBlank()) { out.issues.add("UNSUPPORTED_ORGANIZATION"); continue; }
             }
             String value=NameNormalizer.organizationKey(WindowedText.slice(text,org.start(),end)); out.organizations.add(value);
             String role=ContextRules.role(text,org.start()); if(!role.equals("UNKNOWN")) out.claims.add(new PurposeParser.RoleClaim("ORGANIZATION",value,role));
             out.third|=ContextRules.acting(text,org.start());
         }
+    }
+    /** Shared boundaries for indexing, extraction and original-text observations. */
+    static int organizationEnd(CharSequence text,int start) {
+        while(start<text.length()&&(Character.isWhitespace(text.charAt(start))||Character.isSpaceChar(text.charAt(start))))start++;
+        if(start>=text.length())return start;
+        char opening=text.charAt(start);char close=switch(opening){case '«'->'»';case '„'->'“';case '“'->'”';case '"'->'"';default->0;};
+        if(close!=0){for(int i=start+1;i<Math.min(text.length(),start+257);i++)if(text.charAt(i)==close)return i+1;return Math.min(text.length(),start+257);}
+        var stop=STOP.matcher(text).region(start,text.length());int end=stop.find()?stop.start():text.length();
+        var tax=TAX_BOUNDARY.matcher(text).region(start,end);
+        if(tax.find())end=tax.start();
+        int depth=0;
+        for(int i=start;i<end;i++) {char ch=text.charAt(i);if(ch=='(')depth++;else if(ch==')'){if(depth==0)return i;depth--;}}
+        return end;
     }
     private static void observeExplicit(CharSequence text,int start,PurposeParser.Evidence out,java.util.List<int[]> ranges,boolean typedName){
         if(start>=text.length()){out.issues.add("UNSUPPORTED_NAME_FORMAT: empty explicit name field");return;}

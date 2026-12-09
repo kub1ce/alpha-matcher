@@ -24,7 +24,7 @@ public final class JdbcMatchingRepository implements MatchingRepository {
     @Override
     public Optional<Operation> operation(Connection connection, long id) throws SQLException {
         String sql = """
-                SELECT o.id, o.payment_purpose, o.contract_id, s.code AS status_code,
+                SELECT o.id, o.payment_purpose, o.contract_id, o.amount_rub, o.operation_at, s.code AS status_code,
                        s.is_active AS status_active, r.code AS role_code, r.is_active AS role_active,
                        p.client_id, p.inn, cl.inn AS client_inn, p.name AS party_name, cl.name AS client_name,
                        cl.last_name, cl.first_name, cl.middle_name
@@ -45,10 +45,11 @@ public final class JdbcMatchingRepository implements MatchingRepository {
                 String status = rs.getString("status_code");
                 boolean active = rs.getBoolean("status_active");
                 Long linked = rs.getObject("contract_id", Long.class);
+                var amount=rs.getBigDecimal("amount_rub");var operationAt=rs.getObject("operation_at",java.time.LocalDateTime.class);
                 Map<String, Party> parties = new LinkedHashMap<>();
                 int rows=0;
                 do {if(++rows>MAX_HYDRATED_ROWS)throw new java.sql.SQLDataException("Operation hydration row budget exceeded");addParty(rs, parties); } while (rs.next());
-                return Optional.of(new Operation(id, purpose, status, active, linked, parties));
+                return Optional.of(new Operation(id, purpose, status, active, linked, parties,amount,operationAt));
             }
         }
     }
@@ -65,6 +66,8 @@ public final class JdbcMatchingRepository implements MatchingRepository {
     public CandidateSearch.Result discover(Connection connection,PurposeParser.Features features)throws SQLException {
         var required=CandidateSearch.requiredKeys(features);
         boolean analysisComplete=CandidateSearch.interpretationsComplete(features);
+        if(!CandidateSearch.nameBudgetComplete(features))return new CandidateSearch.Result(List.of(),new CandidateSearch.Evidence(PurposeParser.Completeness.INCOMPLETE,
+                required,List.of(),List.of(),CandidateSearch.route(features),false,CandidateSearch.Origin.JDBC,"NAME_VARIANT_LIMIT: inverse analysis incomplete or more than 512 total name keys; SQL not executed"));
         if(features.issues().stream().anyMatch(i->i.contains("MATCH_LIMIT")||i.contains("TIME_LIMIT")||i.startsWith("SIZE_LIMIT:"))
                 || !ContractNumbers.variants(features.contractSearchNumbers()).complete())
             return new CandidateSearch.Result(List.of(),new CandidateSearch.Evidence(PurposeParser.Completeness.INCOMPLETE,
@@ -80,22 +83,37 @@ public final class JdbcMatchingRepository implements MatchingRepository {
             for (int i = 0; i < query.parameters().size(); i++) statement.setString(i + 1, query.parameters().get(i));
             try (var rs = statement.executeQuery()) {
                 Map<Long, String> numbers = new LinkedHashMap<>();
+                Map<Long,java.time.LocalDate> dates=new LinkedHashMap<>();
                 Map<Long, Map<String, Party>> parties = new LinkedHashMap<>();
                 int rows=0;
                 while (rs.next()) {
                     rows++;
                     long id = rs.getLong("id");
                     numbers.put(id, rs.getString("contract_number"));
+                    dates.put(id,rs.getObject("contract_date",java.time.LocalDate.class));
                     addParty(rs, parties.computeIfAbsent(id, ignored -> new LinkedHashMap<>()));
                 }
                 List<Candidate> result = new ArrayList<>();
-                numbers.forEach((id, number) -> result.add(new Candidate(id, number, parties.get(id))));
+                numbers.forEach((id, number) -> result.add(new Candidate(id, number, parties.get(id),dates.get(id))));
                 boolean complete=analysisComplete && rows<=MAX_HYDRATED_ROWS && new java.util.LinkedHashSet<>(required).equals(new java.util.LinkedHashSet<>(query.coveredKeys()));
                 return new CandidateSearch.Result(result,new CandidateSearch.Evidence(complete?PurposeParser.Completeness.COMPLETE:PurposeParser.Completeness.INCOMPLETE,
                         required,query.coveredKeys(),query.parameters(),CandidateSearch.route(features),true,CandidateSearch.Origin.JDBC,
-                        !analysisComplete?"Retained keys searched only; parser evidence incomplete, no absence/uniqueness proof":rows>MAX_HYDRATED_ROWS?"Hydrated row budget exceeded; candidate list is partial":"All planned keys bound and cursor exhausted within row budget"));
+                        !analysisComplete?"Retained keys searched only; parser evidence incomplete, no absence/uniqueness proof":rows>MAX_HYDRATED_ROWS?"Hydrated row budget exceeded; candidate list is partial":"All planned keys bound and cursor exhausted within row budget"),lookupClients(connection,features.inns()));
             }
         }
+    }
+
+    private static CandidateSearch.ClientLookup lookupClients(Connection connection,List<String> inns)throws SQLException {
+        if(inns.isEmpty())return CandidateSearch.ClientLookup.notRun();
+        var rows=new ArrayList<Party>();
+        try(var statement=connection.prepareStatement("SELECT id,inn,name,last_name,first_name,middle_name FROM client WHERE inn IN ("+placeholders(inns.size())+") ORDER BY id LIMIT 1001")) {
+            if(statement.getMaxRows()!=0||statement.getLargeMaxRows()!=0)return CandidateSearch.ClientLookup.notRun();
+            for(int n=0;n<inns.size();n++)statement.setString(n+1,inns.get(n));
+            try(var rs=statement.executeQuery()) {while(rs.next())rows.add(new Party(rs.getLong("id"),null,rs.getString("inn"),true,
+                rs.getString("name"),rs.getString("name"),rs.getString("last_name"),rs.getString("first_name"),rs.getString("middle_name")));}
+        }
+        return new CandidateSearch.ClientLookup(rows,rows.size()>1000?PurposeParser.Completeness.INCOMPLETE:PurposeParser.Completeness.COMPLETE,inns,
+            CandidateSearch.Origin.JDBC,"Отдельный SELECT client по всем корректным ИНН назначения; максимум 1000 строк, курсор исчерпан");
     }
 
     record Query(String sql, List<String> parameters,List<String> coveredKeys) { }
@@ -127,22 +145,22 @@ public final class JdbcMatchingRepository implements MatchingRepository {
             }
             for (var name : features.names()) {
                 if(NameNormalizer.initials(name.surface())) {
-                    var initials=java.util.regex.Pattern.compile("(?iu)^([а-яё-]{1,80}) +([а-яё])\\. *([а-яё])\\.$").matcher(name.surface());
+                    var initials=java.util.regex.Pattern.compile("(?iu)^([а-яё-]{1,80}) +([а-яё])\\. *([а-яё])\\.$").matcher(name.morphology().primary());
                     if(initials.matches()) {
                         branches.add("SELECT cp.contract_id FROM contract_party cp JOIN client cl ON cl.id=cp.client_id WHERE cl.last_name=? AND cl.first_name LIKE ? AND cl.middle_name LIKE ?");
                         parameters.addAll(List.of(initials.group(1),initials.group(2)+"%",initials.group(3)+"%"));
-                        covered.add("NAME:"+NameNormalizer.key(name.surface()));
+                        covered.add("NAME:"+name.morphology().primary());
                     }
                     continue;
                 }
-                for(String hypothesis:NameNormalizer.hypotheses(name.surface())) {
+                for(String hypothesis:name.canonicalHypotheses()) {
                     String[] parts = hypothesis.split(" ");
                     if (parts.length != 3 || NameNormalizer.initials(name.surface())) continue;
                     branches.add("SELECT cp.contract_id FROM contract_party cp JOIN client cl ON cl.id=cp.client_id WHERE cl.last_name=? AND cl.first_name=? AND cl.middle_name=?");
                     parameters.addAll(List.of(parts));
                     branches.add("SELECT cp.contract_id FROM contract_party cp WHERE cp.name=?");
                     parameters.add(hypothesis);
-                    covered.add("NAME:"+NameNormalizer.key(name.surface()));
+                    covered.add("NAME:"+hypothesis);
                 }
             }
             if (!features.organizations().isEmpty()) {
@@ -172,7 +190,7 @@ public final class JdbcMatchingRepository implements MatchingRepository {
             } else filter = "c.id IN (" + union + ")";
         }
         String sql = """
-                SELECT c.id, c.contract_number, r.code AS role_code, r.is_active AS role_active,
+                SELECT c.id, c.contract_number, c.contract_date, r.code AS role_code, r.is_active AS role_active,
                        p.client_id, p.inn, cl.inn AS client_inn, p.name AS party_name, cl.name AS client_name,
                        cl.last_name, cl.first_name, cl.middle_name
                   FROM contract c

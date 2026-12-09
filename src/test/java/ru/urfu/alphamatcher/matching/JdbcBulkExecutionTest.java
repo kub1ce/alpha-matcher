@@ -35,6 +35,14 @@ class JdbcBulkExecutionTest {
                 .filter(row -> "EXP-001".equals(row.reference()) && "SAFE".equals(row.status()))
                 .findFirst().orElseThrow().id();
         preview.select(USER,id,safe,true);
+        // Published 1.2.13 previews stored only this exact audit. They remain usable
+        // under the unchanged financial revalidation; no presentation is invented.
+        String legacy=preview.detail(USER,id,safe).audit();
+        try(var c=DriverManager.getConnection(URL,"ui_demo",System.getenv("ALPHA_DEMO_PASSWORD"));
+            var q=c.prepareStatement("UPDATE bulk_preview_row SET decision=? WHERE job_id=? AND operation_id=?")) {
+            q.setString(1,legacy);q.setString(2,id);q.setLong(3,safe);assertEquals(1,q.executeUpdate());
+        }
+        assertNull(preview.detail(USER,id,safe).snapshot());
         long token=preview.page(USER,id,0).job().selectionToken();
         assertThrows(IllegalStateException.class,() -> run.authorize(USER,id,token-1));
         assertEquals("RUNNING",run.authorize(USER,id,token).status());

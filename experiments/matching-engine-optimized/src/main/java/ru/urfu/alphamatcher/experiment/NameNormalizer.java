@@ -12,8 +12,9 @@ public final class NameNormalizer {
     private enum Part { SURNAME, GIVEN, PATRONYMIC }
     private record Lexeme(Part part, Gender gender, String canonical, List<String> forms) { }
     /** key is only a canonical hypothesis; neither it nor recognized confirms a DB identity. */
-    public record Mention(String surface, String key, boolean recognized) {
-        public List<String> canonicalHypotheses() { return hypotheses(surface); }
+    public record Mention(String surface, String key, boolean recognized, NameMorphology.Analysis morphology) {
+        public Mention(String surface,String key,boolean recognized) { this(surface,key,recognized,NameMorphology.analyze(surface)); }
+        public List<String> canonicalHypotheses() { return morphology.keys(); }
     }
     public enum FullNameMatch { NONE, EXACT, INFLECTED, REORDERED }
     /** A full-name comparison with one specified DB participant, not an identity/INN match. */
@@ -90,8 +91,8 @@ public final class NameNormalizer {
         }
         List<String> unique = resolved.stream().distinct().toList();
         if(unique.size()==1) return new Mention(surface,unique.getFirst(),true);
-        List<String> hypotheses=hypotheses(surface);
-        return new Mention(surface,hypotheses.size()==1?hypotheses.getFirst():key(surface),false);
+        var analysis=NameMorphology.analyze(surface);
+        return new Mention(surface,analysis.primary(),false,analysis);
     }
 
     public static String key(String value) {
@@ -106,7 +107,10 @@ public final class NameNormalizer {
                 .replaceAll("[«»\"„“”]", "").replaceAll("\\s+", " ").trim();
     }
 
-    public static boolean initials(String value) { return value.indexOf('.')>=0; }
+    public static boolean initials(String value) {
+        String[] parts=key(value).split(" ");
+        return value.indexOf('.')>=0 || parts.length==3 && (parts[1].length()==1 || parts[2].length()==1);
+    }
 
     /** Evidence is checked against a real, complete DB name, never against a guessed surname alone. */
     public static boolean matches(String surface,String canonical) {
@@ -135,7 +139,7 @@ public final class NameNormalizer {
     }
 
     // Only a Russian patronymic anchors an alternative order; foreign component order is never guessed.
-    private static String surnameFirst(String value) {
+    static String surnameFirst(String value) {
         String[] p=value.split(" ");
         return p.length==3 && p[1].matches(".*(?:ич(?:а|у|ем|ом|е)?|(?:овн|евн|ичн)(?:а|ы|е|у|ой))$")
                 && !p[2].matches(".*(?:ич(?:а|у|ем|ом|е)?|(?:овн|евн|ичн)(?:а|ы|е|у|ой))$")
@@ -146,6 +150,9 @@ public final class NameNormalizer {
         String value=key(surface), known=key(canonical);
         if(initials(value) || known.split(" ").length!=3) return false;
         if(value.equals(known)) return true;
+        for(String gender:List.of("male","female")) for(var c:NameMorphology.Case.values()) {
+            if(value.equals(NameMorphology.inflect(known,gender,c)))return true;
+        }
         String[] p=known.split(" ");
         for(Gender gender:Gender.values()) {
             boolean lexicalGiven = lookup(Part.GIVEN,gender,p[1]).contains(p[1]);
@@ -163,91 +170,7 @@ public final class NameNormalizer {
     }
 
     public static List<String> hypotheses(String surface) {
-        String ordered=surnameFirst(key(surface));
-        String[] p=ordered.split(" ");
-        if(p.length!=3 || initials(surface) || !singleSupportedScript(ordered)) return List.of(key(surface));
-        if(ordered.codePoints().anyMatch(c->Character.UnicodeScript.of(c)==Character.UnicodeScript.LATIN)) return List.of(ordered);
-        var candidates=new java.util.LinkedHashSet<String>();
-        for(Gender gender:Gender.values()) {
-            List<String> first=inverseComponent(p[1],Part.GIVEN,gender), middle=inverseComponent(p[2],Part.PATRONYMIC,gender);
-            var last=new java.util.LinkedHashSet<String>(); last.add(p[0]);
-            for(String l:lookup(Part.SURNAME,gender,p[0])) last.add(l);
-            for(String l:inverseSurname(p[0],gender)) last.add(l);
-            for(String l:last) for(String f:first) for(String m:middle) {
-                String name=l+" "+f+" "+m;
-                if(matchesOrdered(ordered,name)) {
-                    candidates.add(name);
-                    // An unfamiliar invariant given name can also be an oblique Russian form.
-                    // Keep uncertainty instead of inventing a unique canonical name for mixed cases.
-                    if(f.equals(p[1]) && lookup(Part.GIVEN,gender,f).isEmpty() && ambiguousInvariant(f,gender) && !name.equals(ordered)) candidates.add(key(surface));
-                }
-            }
-        }
-        if(candidates.isEmpty()) candidates.add(key(surface));
-        return candidates.stream().limit(16).toList();
-    }
-
-    private static boolean ambiguousInvariant(String value,Gender gender) {
-        for(String alternative:inverseComponent(value,Part.GIVEN,gender))if(!alternative.equals(value)) {
-            for(int c=1;c<=5;c++)if(value.equals(given(alternative,gender,c)))return true;
-        }
-        return false;
-    }
-
-    /** Bounded inverse candidates are validated by the same forward paradigm and a shared case. */
-    private static List<String> inverseComponent(String value,Part part,Gender gender) {
-        var result=new java.util.LinkedHashSet<String>(lookup(part,gender,value));
-        if(part==Part.GIVEN && !result.isEmpty()) return List.copyOf(result);
-        result.add(value);
-        if(part==Part.PATRONYMIC) {
-            if(gender==Gender.MALE) for(String ending:List.of("а","у","ем","ом","е")) {
-                if(value.endsWith(ending)) result.add(value.substring(0,value.length()-ending.length()));
-            }
-            else for(String ending:List.of("ы","е","у","ой")) {
-                if(value.endsWith(ending)) result.add(value.substring(0,value.length()-ending.length())+"а");
-            }
-            return result.stream().filter(s->gender==Gender.MALE?s.endsWith("ич"):s.matches(".*(?:овна|евна|ична)$")).toList();
-        }
-        for(String ending:List.of("а","у","ом","е","я","ю","ем","и","ы","ой","ей")) {
-            if(!value.endsWith(ending) || value.length()<=ending.length()+1) continue;
-            String base=value.substring(0,value.length()-ending.length());
-            if(gender==Gender.MALE) { result.add(base);result.add(base+"й");result.add(base+"ь"); }
-            else { result.add(base+"а");result.add(base+"я"); }
-        }
-        return List.copyOf(result);
-    }
-
-    private static List<String> inverseSurname(String value,Gender gender) {
-        if(value.contains("-")) {
-            String[] parts=value.split("-"); if(parts.length!=2) return List.of();
-            List<String> result=new ArrayList<>();
-            for(String left:inverseSurname(parts[0],gender)) for(String right:inverseSurname(parts[1],gender)) result.add(left+"-"+right);
-            return result;
-        }
-        var result=new java.util.LinkedHashSet<String>(); result.add(value);
-        if(gender==Gender.MALE) {
-            for(String ending:List.of("а","у","ом","е","я","ю","ем")) if(value.endsWith(ending) && value.length()>ending.length()+1) {
-                String base=value.substring(0,value.length()-ending.length());
-                result.add(base);
-                if(List.of("я","ю","ем","е").contains(ending) && !base.endsWith("ь")) result.add(base+"ь");
-            }
-            result.addAll(lookup(Part.SURNAME,gender,value));
-            for(String ending:List.of("а","у","ым","е")) if(value.endsWith(ending)) {
-                String base=value.substring(0,value.length()-ending.length());
-                if(base.matches(".+(?:ов|ев|ин|ын)")) result.add(base);
-            }
-            for(String ending:List.of("ого","ому","им","ом")) if(value.endsWith(ending)) {
-                String base=value.substring(0,value.length()-ending.length());
-                if(base.endsWith("ск") || base.endsWith("цк")) result.add(base+"ий");
-            }
-        } else {
-            for(String ending:List.of("ой","у")) if(value.endsWith(ending)) {
-                String base=value.substring(0,value.length()-ending.length());
-                if(base.matches(".+(?:ов|ев|ин|ын)")) result.add(base+"а");
-                if(base.endsWith("ск") || base.endsWith("цк")) result.add(base+"ая");
-            }
-        }
-        return List.copyOf(result);
+        return NameMorphology.analyze(surface).keys();
     }
 
     // Cases: GEN, DAT, ACC, INS, PREP. These are bounded paradigms of a known DB component.
