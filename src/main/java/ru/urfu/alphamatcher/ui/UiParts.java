@@ -3,6 +3,7 @@ package ru.urfu.alphamatcher.ui;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.dialog.Dialog;
+import com.vaadin.flow.component.datepicker.DatePicker;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.icon.Icon;
@@ -11,6 +12,15 @@ import com.vaadin.flow.router.RouterLink;
 
 public final class UiParts {
     private UiParts() { }
+
+    static DatePicker.DatePickerI18n russianDates() {
+        return new DatePicker.DatePickerI18n().setDateFormat("dd.MM.yyyy").setFirstDayOfWeek(1)
+                .setMonthNames(java.util.List.of("январь", "февраль", "март", "апрель", "май", "июнь",
+                        "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"))
+                .setWeekdays(java.util.List.of("воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"))
+                .setWeekdaysShort(java.util.List.of("вс", "пн", "вт", "ср", "чт", "пт", "сб"))
+                .setToday("Сегодня").setCancel("Отмена");
+    }
 
     static void openDialog(Component owner, Dialog dialog) {
         var detach = owner.addDetachListener(event -> dialog.close());

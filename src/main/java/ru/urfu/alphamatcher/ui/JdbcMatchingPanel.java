@@ -58,7 +58,7 @@ final class JdbcMatchingPanel extends Div {
         if(DemoSession.user()==null)return;
         if(!jobs.available()){add(UiParts.text("analysis-warning","Массовая обработка недоступна: хранилище заданий не подготовлено. Обратитесь к администратору."));return;}
         initiator.setText("Инициатор: "+DemoSession.user().fullName());
-        from.setI18n(new DatePicker.DatePickerI18n().setDateFormat("dd.MM.yyyy"));to.setI18n(new DatePicker.DatePickerI18n().setDateFormat("dd.MM.yyyy"));
+        from.setI18n(UiParts.russianDates());to.setI18n(UiParts.russianDates());
         from.setValue(draft.from());to.setValue(draft.to());processed.setValue(draft.includeProcessed());manual.setValue(draft.includeManual());
         from.setRequiredIndicatorVisible(true);to.setRequiredIndicatorVisible(true);
         from.addValueChangeListener(e -> parametersChanged());to.addValueChangeListener(e -> parametersChanged());

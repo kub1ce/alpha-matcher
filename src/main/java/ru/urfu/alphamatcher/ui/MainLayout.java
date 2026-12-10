@@ -408,7 +408,12 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
 
     @Override
     public void afterNavigation(AfterNavigationEvent event) {
-        getElement().executeJs("this.shadowRoot?.querySelector('[part=\"content\"]')?.scrollTo(0, 0)");
+        getElement().executeJs("""
+                this.querySelector('.app-page')?.getAnimations()
+                    .filter(animation => animation.id === 'route-exit')
+                    .forEach(animation => animation.cancel());
+                this.shadowRoot?.querySelector('[part="content"]')?.scrollTo(0, 0);
+                """);
     }
 
     public void refreshDemoCounts() {

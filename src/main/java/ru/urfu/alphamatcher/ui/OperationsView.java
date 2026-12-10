@@ -88,10 +88,10 @@ public class OperationsView extends Div {
         search.addValueChangeListener(e -> { saved.search = e.getValue(); refreshFromStart(); });
         from.setPlaceholder("Начало периода");
         from.setAriaLabel("Дата с");
-        from.setI18n(russianDates());
+        from.setI18n(UiParts.russianDates());
         to.setPlaceholder("Конец периода");
         to.setAriaLabel("Дата по");
-        to.setI18n(russianDates());
+        to.setI18n(UiParts.russianDates());
         from.setValue(saved.from);
         to.setValue(saved.to);
         from.addValueChangeListener(e -> { saved.from = e.getValue(); refreshFromStart(); });
@@ -131,15 +131,6 @@ public class OperationsView extends Div {
         add(filterCard, tableCard, contextMenu);
         getElement().addEventListener("click", event -> contextMenu.setVisible(false));
         refresh();
-    }
-
-    private DatePicker.DatePickerI18n russianDates() {
-        return new DatePicker.DatePickerI18n().setDateFormat("dd.MM.yyyy").setFirstDayOfWeek(1)
-                .setMonthNames(java.util.List.of("январь", "февраль", "март", "апрель", "май", "июнь",
-                        "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"))
-                .setWeekdays(java.util.List.of("воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"))
-                .setWeekdaysShort(java.util.List.of("вс", "пн", "вт", "ср", "чт", "пт", "сб"))
-                .setToday("Сегодня").setCancel("Отмена");
     }
 
     private com.vaadin.flow.component.button.Button sortButton(String label, String key) {
