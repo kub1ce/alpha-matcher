@@ -84,8 +84,8 @@ public class MatchingView extends Div implements BeforeEnterObserver {
         this.preview = draft.preview();
         this.page = draft.page();
         setClassName("matching-page app-page");
-        from.setI18n(new DatePicker.DatePickerI18n().setDateFormat("dd.MM.yyyy"));
-        to.setI18n(new DatePicker.DatePickerI18n().setDateFormat("dd.MM.yyyy"));
+        from.setI18n(UiParts.russianDates());
+        to.setI18n(UiParts.russianDates());
         from.setValue(draft.from());
         to.setValue(draft.to());
         from.setRequiredIndicatorVisible(true);

@@ -88,8 +88,10 @@ public class ContractsView extends Div {
 
     private Button sortButton(String label, String key) {
         Button button = UiParts.button("registry-sort", label, () -> {
-            if (key.equals(saved.sort)) saved.descending = !saved.descending;
-            else { saved.sort = key; saved.descending = false; }
+            if (key.equals(saved.sort) || saved.sort == null && saved.text.isBlank() && "id".equals(key)) {
+                saved.sort = key;
+                saved.descending = !saved.descending;
+            } else { saved.sort = key; saved.descending = false; }
             refreshFromStart();
         });
         button.setIconAfterText(true);
